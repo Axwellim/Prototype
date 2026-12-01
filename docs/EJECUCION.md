@@ -1,5 +1,27 @@
 # Instalación y ejecución en Windows
 
+[Búsqueda inteligente](BUSQUEDA-INTELIGENTE.md) disponible dentro de Gestión documental, con filtros y evidencia por página. La migración `2026_11_08_000005_create_busqueda_semantica` ya está aplicada con respaldo previo; EmbeddingGemma 300M está instalado localmente y el único trabajador ya carga la prioridad `clasificacion,ocr,busqueda`. Configuración permite preparar el índice de los documentos archivados. Se usan vectores JSON y comparación exacta; pgvector sigue pendiente.
+
+Ampliación de [Estadísticas](ESTADISTICAS-DOCUMENTALES.md): gráficos Chart.js 4.6.1, comunidades, agrupación por mes/año, filtros combinables y estados globales de OCR y clasificación. La biblioteca se sirve localmente; los gráficos usan datos reales y requieren JavaScript. Las tablas permanecen disponibles sin JavaScript. No requiere migraciones ni reiniciar el procesador o el trabajador.
+
+Configuración incorpora [Catálogos y competencias](CATALOGOS-COMPETENCIAS.md): alta de comisiones/comunidades, descripciones editables y competencias versionadas con fuente y vigencia. La migración `2026_11_08_000004_create_catalogos_institucionales` ya está aplicada con respaldo previo; el trabajador se reinició con la cola vacía. Las 17 entradas originales se conservaron. No se cargaron competencias sin una fuente oficial revisada y todavía no se usan automáticamente para clasificar.
+
+Configuración incorpora [Usuarios y roles](CONFIGURACION-USUARIOS.md): creación y edición de cuentas, permisos, desactivación recuperable, revocación de sesiones y auditoría. La migración `2026_11_08_000003_add_control_usuarios` ya está aplicada con respaldo previo. Los parámetros OCR se muestran en modo de lectura; la entrega posterior amplía los catálogos según el enlace anterior.
+
+Siguiente opción funcional del sidebar: [Documentos de referencia](REFERENCIAS-DOCUMENTALES.md). La migración `2026_11_08_000002_create_referencias_documentales` ya está aplicada con respaldo previo. El administrador puede incorporar ejemplos desde documentos archivados con transcripciones y metadatos revisados; no se crean referencias automáticamente ni se reentrena IA al guardarlas.
+
+Archivo funcional: [Gestión documental, roles, papelera, estadísticas e historial](ARCHIVO-DOCUMENTAL.md). La migración `2026_11_08_000001_create_archivo_documental` ya está aplicada en esta instalación, con respaldo previo. Los documentos se archivan al confirmar metadatos con **Guardar**; mientras tanto están en **Pendientes** para el administrador.
+
+Ampliación del explorador: filtros visibles por comisión/movimiento/comunidad; guardado manual con IA desactivada y confirmación de invitaciones independientes como Oficio, conservando código y originales. No requiere otra migración ni reiniciar el servicio OCR.
+
+Interfaz del 8 de noviembre de 2026: [sidebar administrativo](SIDEBAR-ADMINISTRATIVO.md). El módulo existente está en **Registrar documento**; los ajustes de IA se encuentran en **Configuración**. Este cambio no requiere migraciones ni reiniciar el procesador o la cola.
+
+Prioridad documental (8 de noviembre de 2026): el mismo trabajador atiende primero `clasificacion` y después `ocr`, sin interrumpir un OCR activo. Véase [diagnóstico de tiempos y espera](DIAGNOSTICO-COLA-DOCUMENTAL-2026-11-08.md).
+
+Actualización del 8 de noviembre de 2026: [tiempo de documentos compuestos](TIEMPO-DOCUMENTOS-COMPUESTOS.md).
+Esta instalación permite 600 segundos de extracción por documento, 650 de conexión HTTP,
+690 de tarea y 900 antes de reentrega.
+
 Ampliación de carga: [documentos compuestos e invitaciones](CARGA-COMPUESTA.md). La migración `000007` ya está aplicada en este equipo. Reiniciar Laravel, Python y el trabajador antes de usar el nuevo formulario.
 
 OCR v3: [distinción entre membrete y destinatario, y recuperación de iluminación](OCR-SIN-PLANTILLA.md). Reiniciar Python y el trabajador tras actualizar; no requiere migraciones adicionales.
@@ -27,7 +49,7 @@ No hace falta recrear la base, las claves ni el operador. Están configurados lo
 ```
 
 ```powershell
-# Terminal 3: un trabajador de la cola OCR
+# Terminal 3: un trabajador para clasificación y OCR
 .\scripts\cola-documentos.cmd
 ```
 
@@ -93,7 +115,7 @@ Arrancar los tres procesos como se indica al principio. Bootstrap y PDF.js está
 
 ## Límites y datos
 
-Los ejemplos de ambos `.env` documentan los límites. Por defecto: 20 MB por archivo, 100 páginas, renderizado de hasta 12 millones de píxeles, OCR global 120 s y una operación pesada a la vez. La evaluación admite hasta 10 000 caracteres por texto; el guardado de referencias permite hasta 200 000. PHP debe admitir el tamaño de carga más el sobrecoste multipart. Mantener los tiempos HTTP/Job/reintento coherentes; el trabajador comprueba esa relación al arrancar.
+Los ejemplos de ambos `.env` documentan los límites. La configuración actual admite 20 MB por archivo, 100 páginas, renderizado de hasta 12 millones de píxeles, extracción global de hasta 600 s por documento y una operación pesada a la vez. La evaluación admite hasta 10 000 caracteres por texto; el guardado de referencias permite hasta 200 000. PHP debe admitir el tamaño de carga más el sobrecoste multipart. Mantener los tiempos HTTP/Job/reintento coherentes; el trabajador comprueba esa relación al arrancar.
 
 Los originales están en `laravel/storage/app/documentos`, fuera de `public`; no crearles enlaces públicos. Respaldar la base, ese almacenamiento y las claves de configuración privadas de forma coherente. No borrar archivos al resolver problemas de procesamiento: utilizar el reintento del listado tras corregir su causa. Los documentos completados no se vuelven a encolar desde esa acción.
 

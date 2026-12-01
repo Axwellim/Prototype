@@ -32,14 +32,15 @@ def consistent_role(text, context):
 
 def formal_label(text):
     text = re.sub(r'^[IÍ]ng\.?\s+', 'Ing. ', text)
-    text = re.sub(r'^[Cc][Il1][.:]\s*(?=\d)', 'CI. ', text)
+    text = re.sub(r'^[Cc][Il1][.,:]\s*(?=\d)', 'CI. ', text)
     text = re.sub(r'(?<=\d)[\s.—–-]+$', '', text)
     return text
 
 
 def email_from_ocr(text):
     # Solo delimitadores visualmente confundidos; no completa usuario ni dominio.
-    text = re.sub(r'(?:M\)|\([QOD0]|\(2)\s*(?=[a-zA-Z0-9.-]+\.[A-Za-z]{2,})', '@', text)
+    text = re.sub(r'(?:M\)|\([QOD0]|\(2)\s*(?=[a-zA-Z0-9.-]+(?:\s+[A-Za-z]{2,3})?\.[A-Za-z]{2,})', '@', text, flags=re.I)
+    text = re.sub(r'(@[A-Za-z0-9-]+)\s+([A-Za-z]{2,3}\.[A-Za-z]{2,3})\b',r'\1.\2',text)
     text = re.sub(r'\s*@\s*', '@', text)
     if '@' not in text:
         text = re.sub(r"(?<=[A-Za-z0-9])['’](?=[A-Za-z0-9.-]+\.[A-Za-z]{2,})", '@', text)

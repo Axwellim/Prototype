@@ -17,30 +17,41 @@ class SubirDocumentoRequest extends FormRequest
         $file = ['bail', 'file', 'max:'.config('documentos.max_upload_kb'), new DocumentoSeguro];
 
         return [
-            'archivo' => array_merge(['required_without_all:archivos,invitacion', 'prohibits:archivos,invitacion'], $file),
+            'archivo' => array_merge(['required_without_all:archivos,invitacion,invitaciones', 'prohibits:archivos,invitacion,invitaciones'], $file),
             'archivos' => 'sometimes|array|list|min:1|max:19',
             'archivos.*' => $file,
-            'invitacion' => array_merge(['sometimes'], $file),
+            'invitacion' => array_merge(['sometimes', 'prohibits:invitaciones'], $file),
+            // Invitación cargada sola en varias partes (por ejemplo, un PDF y una foto).
+            'invitaciones' => 'sometimes|array|list|min:2|max:19|prohibits:archivos',
+            'invitaciones.*' => $file,
             'confirmacion_segundo' => 'sometimes|boolean',
+            'invitacion_movimiento' => 'nullable|in:Recibido,Enviado',
         ];
     }
 
     public function after(): array
     {
         return [function ($validator) {
+            if($validator->errors()->isNotEmpty())return;
+            if(!app(\App\Services\AjustesProcesamiento::class)->ocrActivo()) {
+                foreach(collect($this->allFiles())->flatten() as $file) {
+                    if((new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath())!=='application/pdf') {
+                        $validator->errors()->add('archivo','El OCR está desactivado. Selecciona un PDF con texto digital; las fotos e imágenes requieren activar el OCR.');
+                        return;
+                    }
+                }
+            }
             $files = $this->file('archivos', []);
             $invitation = $this->file('invitacion');
+            $invitationParts = $this->file('invitaciones', []);
             if (! is_array($files) || $validator->errors()->isNotEmpty()) {
                 return;
             }
-            if (! $files && ! $invitation && ! $this->hasFile('archivo')) {
+            if (! $files && ! $invitation && ! $invitationParts && ! $this->hasFile('archivo')) {
                 $validator->errors()->add('archivos', 'Selecciona un documento o una invitación.');
             }
-            $pdfs = collect($files)->filter(fn ($file) => (new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath()) === 'application/pdf')->count();
-            if ($pdfs > 1) {
-                $validator->errors()->add('archivos', 'El documento admite un solo PDF y varias imágenes.');
-            }
-            $total = collect($files)->sum(fn ($file) => $file->getSize()) + ($invitation?->getSize() ?? 0);
+            $total = collect($files)->sum(fn ($file) => $file->getSize()) + ($invitation?->getSize() ?? 0)
+                + collect($invitationParts)->sum(fn ($file) => $file->getSize());
             if ($total > config('documentos.max_upload_kb') * 1024 - 32768) {
                 $validator->errors()->add('archivos', 'El conjunto de archivos supera el tamaño máximo de carga.');
             }

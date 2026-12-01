@@ -73,7 +73,7 @@ def extract_pdf(path: Path, settings: Settings) -> ProcessingResult:
                 if printable < settings.min_printable_ratio or alnum < settings.min_alnum_ratio:
                     reasons.append('La capa de texto contiene demasiados caracteres no recuperables.')
                 decorative_background = False
-                if coverage >= settings.max_image_coverage and not reasons:
+                if not settings.digital_only and coverage >= settings.max_image_coverage and not reasons:
                     try:
                         decorative_background = has_clear_background_with_visible_text(page, settings, verified_backgrounds, repeated_headers)
                     except Exception:
@@ -81,10 +81,15 @@ def extract_pdf(path: Path, settings: Settings) -> ProcessingResult:
                         decorative_background = False
                 if coverage >= settings.max_image_coverage and not decorative_background:
                     reasons.append('La página contiene una imagen de gran cobertura; requiere revisión OCR.')
+                if settings.digital_only:
+                    if not compact or (coverage >= settings.max_image_coverage and (len(compact) < settings.min_chars or len(words) < settings.min_words)):
+                        reasons = ['La página no contiene suficiente texto digital. Activa el OCR o utiliza un PDF con texto seleccionable.']
+                    else:
+                        reasons = []
                 variants = []
                 digital = None
                 method = 'requiere_ocr' if reasons else 'digital'
-                if reasons and settings.ocr_enabled:
+                if reasons and settings.ocr_enabled and not settings.digital_only:
                     scale = settings.render_dpi / 72
                     if math.ceil(page.rect.width * scale + 1) * math.ceil(page.rect.height * scale + 1) > settings.max_image_pixels:
                         raise DocumentError('pixeles_excedidos', 'La página renderizada supera el límite de píxeles; reduce PROCESSOR_RENDER_DPI.')

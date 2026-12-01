@@ -27,7 +27,7 @@ class CargaDocumentoTest extends TestCase
 
     private function operador(): User
     {
-        return User::create(['name' => 'Operador de prueba', 'email' => Str::uuid().'@example.test', 'password' => 'clave-de-prueba-segura']);
+        return User::factory()->create(['rol'=>'administrador', 'name' => 'Operador de prueba', 'email' => Str::uuid().'@example.test', 'password' => 'clave-de-prueba-segura']);
     }
 
     public static function imagenes(): array
@@ -136,14 +136,14 @@ class CargaDocumentoTest extends TestCase
     {
         $this->get('/documentos')->assertRedirect('/ingresar');
         $this->postJson('/documentos')->assertUnauthorized();
-        $this->get('/ingresar')->assertOk()->assertSee('Correo electrónico');
+        $this->get('/ingresar')->assertOk()->assertSee('Nombre de usuario')->assertDontSee('name="email"', false);
     }
 
     public function test_login_regenera_sesion_y_logout_revoca_acceso(): void
     {
         $user = $this->operador();
-        $this->post('/ingresar', ['email' => $user->email, 'password' => 'incorrecta'])->assertSessionHasErrors('email');
-        $this->post('/ingresar', ['email' => $user->email, 'password' => 'clave-de-prueba-segura'])->assertRedirect('/documentos');
+        $this->post('/ingresar', ['username' => $user->username, 'password' => 'incorrecta'])->assertSessionHasErrors('username');
+        $this->post('/ingresar', ['username' => $user->username, 'password' => 'clave-de-prueba-segura'])->assertRedirect('/documentos');
         $this->assertAuthenticatedAs($user);
         $this->get('/documentos')->assertOk();
         $this->post('/salir')->assertRedirect('/ingresar');
@@ -154,9 +154,9 @@ class CargaDocumentoTest extends TestCase
     public function test_limita_intentos_de_login(): void
     {
         for ($i = 0; $i < 5; $i++) {
-            $this->postJson('/ingresar', ['email' => 'nadie@example.test', 'password' => 'incorrecta'])->assertUnprocessable();
+            $this->postJson('/ingresar', ['username' => 'nadie', 'password' => 'incorrecta'])->assertUnprocessable();
         }
-        $this->postJson('/ingresar', ['email' => 'nadie@example.test', 'password' => 'incorrecta'])->assertStatus(429);
+        $this->postJson('/ingresar', ['username' => 'nadie', 'password' => 'incorrecta'])->assertStatus(429);
     }
 
     public function test_relaciones_conservan_extraccion_y_referencia_separadas(): void

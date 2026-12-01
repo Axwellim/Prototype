@@ -13,6 +13,7 @@ class ColaDocumental
     // Debe invocarse dentro de la transacción que crea o bloquea el documento.
     public function encolar(DocumentoPrueba $documento): void
     {
+        $documento->forceFill(['ocr_habilitado'=>app(AjustesProcesamiento::class)->ocrActivo()])->save();
         $documento->update(['solicitud_uuid' => (string) Str::uuid(), 'estado_procesamiento' => 'pendiente',
             'encolado_at' => now(), 'procesamiento_inicio' => null, 'procesamiento_fin' => null, 'error_procesamiento' => null]);
         Bus::dispatch(new ProcesarDocumento($documento->id, $documento->solicitud_uuid));

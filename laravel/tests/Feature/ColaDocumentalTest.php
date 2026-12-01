@@ -32,7 +32,7 @@ class ColaDocumentalTest extends TestCase
 
     private function operador(): User
     {
-        return User::create(['name' => 'Operador', 'email' => Str::uuid().'@example.test', 'password' => 'contraseña-de-prueba']);
+        return User::factory()->create(['rol'=>'administrador', 'name' => 'Operador', 'email' => Str::uuid().'@example.test', 'password' => 'contraseña-de-prueba']);
     }
 
     private function documento(): DocumentoPrueba
@@ -123,6 +123,40 @@ class ColaDocumentalTest extends TestCase
         Storage::disk('documentos')->assertExists($doc->ruta_pdf);
         $this->assertSame($doc->hash_pdf, hash('sha256', Storage::disk('documentos')->get($doc->ruta_pdf)));
         Http::assertSent(fn ($request) => $request->hasHeader('X-Processor-Token', str_repeat('t', 64)) && str_ends_with($request->url(), '/procesar?modo=comparar&normalizar=true'));
+    }
+
+    public function test_procesamiento_con_revision_automatica_solicita_mejora_antes_de_clasificar(): void
+    {
+        Bus::fake();
+        app(\App\Services\AjustesProcesamiento::class)->guardarProveedor('gemini','gemini-3.5-flash-lite','clave-ficticia-de-pruebas');
+        DB::table('ajustes_procesamiento')->updateOrInsert(['clave'=>'revision_automatica_transcripcion'],['activo'=>true]);
+        $doc=$this->documento();
+        app(\App\Services\MetadatosDocumentales::class)->inicializar($doc,null);
+        Http::fake(['*'=>Http::response($this->paquete(),200,['Content-Type'=>'application/zip'])]);
+        $this->ejecutar(new ProcesarDocumento($doc->id,$doc->solicitud_uuid));
+        $this->assertSame('completado',$doc->fresh()->estado_procesamiento);
+        $this->assertDatabaseHas('lecturas_nube',['documento_id'=>$doc->id,'estado'=>'en_cola','usuario_id'=>null]);
+        Bus::assertDispatched(\App\Jobs\MejorarTranscripcion::class,1);
+        Bus::assertNotDispatched(\App\Jobs\ClasificarDocumento::class);
+        $this->assertDatabaseCount('archivos_documentales',0);
+    }
+
+    public function test_sin_ia_se_conservan_pdf_y_transcripcion_sin_encolar_metadatos(): void
+    {
+        app(\App\Services\AjustesProcesamiento::class)->guardar(false);
+        $doc = $this->documento();
+        Http::fake(['*' => Http::response($this->paquete(), 200, ['Content-Type' => 'application/zip'])]);
+        $this->ejecutar(new ProcesarDocumento($doc->id, $doc->solicitud_uuid));
+        $doc->refresh();
+        $this->assertSame('completado', $doc->estado_procesamiento);
+        $this->assertSame('Texto original', $doc->extracciones()->firstOrFail()->texto_extraido);
+        Storage::disk('documentos')->assertExists($doc->ruta_pdf);
+        $this->assertDatabaseHas('metadatos_documentales', ['documento_id' => $doc->id, 'estado' => 'ia_desactivada']);
+        $this->assertDatabaseCount('ejecuciones_clasificacion', 0);
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertDatabaseHas('jobs', ['queue'=>config('busqueda.queue')]);
+        $this->assertDatabaseHas('indices_busqueda', ['documento_id'=>$doc->id,'estado'=>'en_cola']);
+        Http::assertSentCount(1);
     }
 
     public function test_job_duplicado_no_repite_http_ni_extracciones(): void
@@ -265,7 +299,7 @@ class ColaDocumentalTest extends TestCase
     public function test_job_interrumpido_no_se_reprocesa_a_ciegas(): void
     {
         $doc = $this->documento();
-        $doc->update(['estado_procesamiento' => 'procesando', 'procesamiento_inicio' => now()->subMinutes(10)]);
+        $doc->update(['estado_procesamiento' => 'procesando', 'procesamiento_inicio' => now()->subSeconds((int) config('documentos.job_timeout') + 60)]);
         $this->ejecutar(new ProcesarDocumento($doc->id, $doc->solicitud_uuid));
         $this->assertSame('error', $doc->fresh()->estado_procesamiento);
         Http::assertNothingSent();

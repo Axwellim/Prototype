@@ -1,6 +1,27 @@
+import {sincronizarPaneles} from './sincronizar-revision.js';
+import {renderTranscription} from './tablas-transcripcion.js';
+
 const configNode = document.getElementById('review-data');
 if (configNode) {
     const config = JSON.parse(configNode.textContent);
+    let synchronizer = null;
+    const formatted=document.getElementById('formatted-transcription');
+    const formatToggle=document.getElementById('transcription-format-toggle');
+    const extractedArea=document.getElementById('extracted-text');
+    const activeText=()=>formatted&&!formatted.hidden?formatted:extractedArea;
+    if(formatted&&formatToggle&&renderTranscription(formatted,config.textos||[])>0){
+        formatted.hidden=false;extractedArea.hidden=true;formatToggle.hidden=false;
+        formatToggle.addEventListener('click',()=>{
+            const position=synchronizer?.pause();
+            formatted.hidden=!formatted.hidden;extractedArea.hidden=!formatted.hidden;
+            formatToggle.textContent=formatted.hidden?'Ver tablas con formato':'Ver texto sin formato';
+            synchronizer?.refresh();synchronizer?.resume(position);
+        });
+        document.getElementById('variant')?.addEventListener('change',()=>{
+            formatted.hidden=true;extractedArea.hidden=false;formatToggle.hidden=document.getElementById('variant').value!=='-1';
+            formatToggle.textContent='Ver tablas con formato';synchronizer?.refresh();
+        });
+    }
     window.addEventListener('pageshow', event => {
         if (event.persisted || (location.hash && !location.hash.startsWith('#preview-page-'))) return;
         requestAnimationFrame(() => {
@@ -29,7 +50,7 @@ if (configNode) {
         qualityForm?.addEventListener('submit', event => {
             if (dirty || qualityStale) {
                 event.preventDefault();
-                saveMessage.textContent = 'Guarda los cambios y recarga la página antes de evaluar la referencia actual.';
+                saveMessage.textContent = 'Guarda los cambios y recarga la página antes de comprobar el texto.';
             } else {
                 qualityForm.querySelector('button').disabled = true;
                 qualityForm.querySelector('button').textContent = 'Calculando…';
@@ -53,15 +74,17 @@ if (configNode) {
             reference.focus();
         });
         const showVariant = () => {
-            if (variant) {
+            if (variant && Number(variant.value) >= 0) {
                 const selected = config.variantes[Number(variant.value)];
                 selectedText = selected.texto;
                 document.getElementById('variant-operations').textContent = selected.operaciones.length
-                    ? 'Operaciones de la página seleccionada: ' + selected.operaciones.join(' · ') : 'Página seleccionada sin filtros adicionales.';
+                    ? 'Lectura realizada con la imagen mejorada.' : 'Lectura de la imagen original.';
             }
+            if (!variant || Number(variant.value) < 0) selectedText = config.textos?.find(page => page.numero === config.pagina)?.texto ?? selectedText;
             extracted.value = config.textos?.length > 1 ? config.textos.map(page =>
                 'Página ' + page.numero + '\n\n' + (page.numero === config.pagina ? selectedText : page.texto)).join('\n\n') : selectedText;
             scrollTranscription();
+            synchronizer?.refresh();
             updateDraft();
         };
         variant?.addEventListener('change', showVariant);
@@ -97,7 +120,12 @@ if (configNode) {
                 baseline = snapshot;
                 updateDraft();
                 saveMessage.className = 'small mt-3 mb-0 text-success';
-                saveMessage.textContent = dirty ? 'Versión guardada. Tienes cambios posteriores sin guardar.' : 'Transcripción de referencia guardada. El texto automático se conserva.';
+                saveMessage.textContent = dirty ? 'Versión guardada. Tienes cambios posteriores sin guardar.' : 'Texto corregido guardado.';
+                if (config.revisarTextoAlCambiar) {
+                    document.getElementById('metadata-form')?.querySelector('fieldset')?.setAttribute('disabled', '');
+                    if (!dirty) location.reload();
+                    else saveMessage.textContent += ' Guarda los cambios restantes y recarga para revisar la transcripción actualizada.';
+                }
             } catch (error) {
                 saveMessage.className = 'small mt-3 mb-0 text-danger';
                 saveMessage.textContent = error.name === 'TimeoutError' || error instanceof TypeError
@@ -112,6 +140,7 @@ if (configNode) {
     });
 
     const container = document.getElementById('preview-container');
+    synchronizer = sincronizarPaneles(container, activeText, () => config.textos || []);
     const status = document.getElementById('preview-status');
     const controls = ['zoom-out','zoom-in','zoom-fit'].map(id => document.getElementById(id));
     let zoom = 1;
@@ -188,7 +217,7 @@ if (configNode) {
                         }
                     } catch (error) {
                         if (error.name !== 'RenderingCancelledException' && version === collectionVersion) {
-                            card.querySelector('.unified-page-error').textContent = 'No se pudo mostrar esta página. Puedes abrir el PDF unificado completo.';
+                            card.querySelector('.unified-page-error').textContent = 'No se pudo mostrar esta página. Puedes abrir el PDF completo.';
                         }
                     } finally {
                         activeCard = null;
@@ -241,6 +270,8 @@ if (configNode) {
     const render = async () => {
         const ticket = ++sequence;
         updateZoom();
+        const scrollPosition = synchronizer?.pause();
+        try {
         if (image) {
             if (!image.naturalWidth) return;
             image.style.width = Math.max(1, container.clientWidth - 32) * zoom + 'px';
@@ -248,9 +279,9 @@ if (configNode) {
             return;
         }
         if (!pdf) return;
-        if (config.conjunto) {
+        if (pdf.numPages > 1) {
             try { await renderCollection(); }
-            catch (_) { status.textContent = 'No se pudo mostrar el conjunto. Abre el PDF unificado completo.'; }
+            catch (_) { status.textContent = 'No se pudo mostrar el conjunto. Abre el PDF completo.'; }
             return;
         }
         try {
@@ -259,7 +290,7 @@ if (configNode) {
                 try { await renderTask.promise; } catch (_) {}
             }
             if (ticket !== sequence) return;
-            status.textContent = 'Renderizando página…';
+            status.textContent = 'Cargando página…';
             const page = await pdf.getPage(config.pagina);
             if (ticket !== sequence) return;
             const initial = page.getViewport({scale:1});
@@ -281,11 +312,12 @@ if (configNode) {
             renderTask = task;
             await task.promise;
             if (ticket === sequence) status.textContent = limit < 1
-                ? 'Página ' + config.pagina + '. Resolución limitada para proteger la memoria del navegador.'
+                ? 'Página ' + config.pagina + '. La vista se ajustó para mostrar la página completa.'
                 : 'Página ' + config.pagina + ' del original. Zoom respecto al ancho del panel.';
         } catch (error) {
             if (error.name !== 'RenderingCancelledException' && ticket === sequence) status.textContent = 'No se pudo mostrar esta página. Puedes abrir el original en otra pestaña.';
         }
+        } finally { if (ticket === sequence) synchronizer?.resume(scrollPosition ?? null); }
     };
     controls[0].addEventListener('click', () => { zoom = Math.max(0.5, zoom - 0.25); render(); });
     controls[1].addEventListener('click', () => { zoom = Math.min(2, zoom + 0.25); render(); });
@@ -305,6 +337,11 @@ if (configNode) {
         navigationMessage.hidden = !message;
     };
     function scrollTranscription() {
+        if(formatted&&!formatted.hidden){
+            const section=formatted.querySelector(`[data-transcription-page="${Number(config.pagina)}"]`);
+            if(section)formatted.scrollTop=section.getBoundingClientRect().top-formatted.getBoundingClientRect().top+formatted.scrollTop;
+            return;
+        }
         const text = document.getElementById('extracted-text');
         if (!text) return;
         let offset = 0;
@@ -349,11 +386,11 @@ if (configNode) {
             return false;
         }
         if (panel.isSaving()) {
-            tellNavigation('Espera a que termine de guardarse la referencia.');
+            tellNavigation('Espera a que termine de guardarse el texto.');
             return false;
         }
         if (number === config.pagina) { positionPage(); return true; }
-        if (panel.isDirty() && !window.confirm('Hay cambios sin guardar en la referencia. ¿Deseas descartarlos y cambiar de página?')) {
+        if (panel.isDirty() && !window.confirm('Hay cambios sin guardar en el texto. ¿Deseas descartarlos y cambiar de página?')) {
             pageInput.value = config.pagina;
             return false;
         }
@@ -382,7 +419,9 @@ if (configNode) {
             configNode.textContent = JSON.stringify(config);
             panel = bindReferencePanel();
             positionPage();
-            if (!config.conjunto) await render();
+            if (!config.conjunto && (!pdf || pdf.numPages <= 1)) await render();
+            synchronizer.refresh();
+            document.dispatchEvent(new Event('revision:panel-listo'));
             if (push) history.pushState({reviewPage:number}, '', url.pathname + url.search + '#preview-page-' + number);
             tellNavigation('');
             return true;

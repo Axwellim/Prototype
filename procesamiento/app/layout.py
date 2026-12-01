@@ -44,7 +44,7 @@ def render_lines(lines):
         if paragraph_end:
             output.append('')
         elif previous is not None and line['group'] != previous:
-            if previous_line is None or 'y' not in previous_line or 'y' not in line or line['y'] - (previous_line['y']+previous_line['h']) > .8*max(line['h'],previous_line['h']):
+            if previous_line is None or 'y' not in previous_line or 'y' not in line or line['y'] - (previous_line['y']+previous_line['h']) > .6*max(line['h'],previous_line['h']):
                 output.append('')
         output.append(line['text'])
         previous = line['group']
@@ -63,7 +63,7 @@ def letter_bounds(lines, size):
     # de la identificación del oficio puede autorizar exclusiones de plantilla.
     letterhead = ' '.join(word['text'] for line in lines for word in line.get('words', [])
                           if word['y'] < first['y'] and word['y'] + word['h'] < first['y'] + height * .02).upper()
-    if not all(word in letterhead for word in ('GAD', 'PARROQUIAL', 'IMANTAG')):
+    if not ('GAD' in letterhead and 'IMANTAG' in letterhead and re.search(r'\bPARR(?:OQUIAL)?\b', letterhead)):
         return None
     codes = [word for line in lines for word in line.get('words', [])
              if re.search(r'GADPR[I1L]',word['text'],re.I) and word['x'] >= min(w['x'] for w in anchors)-20
@@ -155,11 +155,19 @@ def identification_copy(processed, lines):
     anchors += [word for word in words if word['x'] >= left and re.search(r'GADPR[I1L]',word['text'],re.I)]
     top = max(0, min(word['y'] for word in anchors) - 12)
     heights = float(np.median([word['h'] for word in anchors]))
-    dates = [word for word in words if word['x'] >= left and top < word['y'] < top + heights*4
+    dates = [word for word in words if word['x'] > processed.width*.3 and top < word['y'] < top + heights*4
              and re.search(r'Imantag|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|20\d{2}', word['text'], re.I)]
     bottom = max(word['y']+word['h'] for word in anchors+dates) + 12
     if left < processed.width*.3 or bottom - top > processed.height*.12:
         return None, None
+    # La fecha puede empezar antes que «OFICIO». Incluir su fila completa,
+    # sin incorporar el membrete lateral situado a la misma altura.
+    date_rows = [line for line in lines if top <= line['y'] < bottom and
+                 re.search(r'\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b', line['text'], re.I)]
+    date_words = [word for line in date_rows for word in line.get('words', [])
+                  if word['x'] > processed.width * .3]
+    if date_words:
+        left = max(0, min(left, min(word['x'] for word in date_words) - 20))
     nearby = [word for word in words if word['x'] >= left and top <= word['y'] <= bottom]
     right = min(processed.width,max(word['x']+word['w'] for word in nearby)+20)
     box = (left, top, right, min(processed.height,bottom))

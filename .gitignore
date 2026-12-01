@@ -1,4 +1,8 @@
 /.tools/
+/.vscode/
+/storage/
+/docs/*.docx
+/docs/ESTADO-DEL-ARTE-BORRADOR.md
 /Microsoft/
 /composer.phar
 /composer-setup.php
@@ -20,3 +24,4 @@ __pycache__/
 !/laravel/storage/**/.gitignore
 /laravel/bootstrap/cache/*
 !/laravel/bootstrap/cache/.gitignore
+/laravel/public/certificado-local.cer

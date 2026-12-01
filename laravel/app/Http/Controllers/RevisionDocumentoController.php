@@ -12,8 +12,42 @@ class RevisionDocumentoController extends Controller
 {
     public function show(Request $request, DocumentoPrueba $documento)
     {
-        if ($documento->estado_procesamiento !== 'completado') {
-            return response()->view('documentos.sin-resultados', compact('documento'))->header('Cache-Control', 'private, no-store');
+        if(!empty($documento->composicion['sustituido_por_organizacion'])) {
+            $actual=DocumentoPrueba::whereIn('uuid',$documento->composicion['sustituido_por_organizacion'])->where('estado_procesamiento','completado')->first();
+            if($actual)return to_route('documentos.revision',$actual);
+        }
+        $composicion=app(\App\Services\ComposicionDocumental::class);
+        if($composicion->pendiente($documento)) {
+            if(($documento->composicion['separacion_estado']??null)!=='error') {
+                DB::transaction(function()use($documento,$composicion){
+                    $actual=DocumentoPrueba::whereKey($documento->id)->lockForUpdate()->firstOrFail();
+                    $composicion->encolarSeparacion($actual);
+                });
+            }
+            return response()->view('documentos.separando',compact('documento'))->header('Cache-Control','private, no-store');
+        }
+        if($documento->estado_procesamiento==='ilegible')return response()->view('documentos.nueva-captura',compact('documento'))->header('Cache-Control','private, no-store');
+        $automatica=app(\App\Services\RevisionAutomaticaTranscripcion::class)->activa();
+        if($automatica && $documento->estado_procesamiento==='completado') {
+            DB::transaction(function()use($documento){
+                $doc=DocumentoPrueba::whereKey($documento->id)->lockForUpdate()->firstOrFail();
+                $pendiente=app(\App\Services\RevisionAutomaticaTranscripcion::class)->procesar($doc);
+                $lectura=app(\App\Services\TranscripcionDocumento::class)->ultimaLectura($doc);
+                if(!$pendiente && !in_array($lectura?->estado,['en_cola','procesando']) && DB::table('metadatos_documentales')
+                    ->where('documento_id',$doc->id)->where('componente','documento')->where('estado','pendiente_modelo')->exists()) {
+                    app(\App\Services\ColaClasificacion::class)->encolar($doc);
+                }
+            });
+            $lectura=app(\App\Services\TranscripcionDocumento::class)->ultimaLectura($documento);
+            if(in_array($lectura?->estado,['en_cola','procesando'])) {
+                return response()->view('documentos.sin-resultados',['documento'=>$documento,'lecturaAutomaticaPendiente'=>true])->header('Cache-Control','private, no-store');
+            }
+        }
+        $clasificando = DB::table('metadatos_documentales')->where('documento_id', $documento->id)->where('componente', 'documento')->whereIn('estado', ['en_cola', 'procesando'])->exists();
+        $textoPorRevisar=$documento->estado_procesamiento==='completado' && app(\App\Services\TranscripcionDocumento::class)->requiereRevisionManual($documento) && !app(\App\Services\TranscripcionDocumento::class)->confirmada($documento);
+        $lecturaConfirmada=app(\App\Services\TranscripcionDocumento::class)->requiereRevision($documento) && !$textoPorRevisar;
+        if ($documento->estado_procesamiento !== 'completado' || (($request->boolean('esperar') || $lecturaConfirmada) && $clasificando && !$textoPorRevisar)) {
+            return response()->view('documentos.sin-resultados', compact('documento', 'clasificando'))->header('Cache-Control', 'private, no-store');
         }
         if ($documento->tipo_registro === 'invitacion') {
             return response()->view('documentos.invitacion', compact('documento'))->header('Cache-Control', 'private, no-store');
@@ -26,18 +60,30 @@ class RevisionDocumentoController extends Controller
         $referencia = $documento->evaluaciones()->where('numero_pagina', $numero)->with('usuario')->latest('id')->first();
         $metricas = $referencia?->usuario_id && $referencia?->metricas && $referencia?->hash_extraccion === CalidadDocumentoController::huella($pagina) ? $referencia->metricas : null;
         $historial = $documento->evaluaciones()->where('numero_pagina', $numero)->with('usuario')->latest('id')->paginate(5, ['*'], 'historial')->withQueryString();
-        $textos = $documento->extracciones()->orderBy('numero_pagina')->get(['numero_pagina', 'texto_extraido'])->map(fn ($item) => ['numero' => $item->numero_pagina, 'texto' => $item->texto_extraido])->all();
+        $transcripcion=app(\App\Services\TranscripcionDocumento::class);
+        $textos=$transcripcion->paginas($documento);
+        $revisionObligatoria=$transcripcion->requiereRevisionManual($documento);
+        $transcripcionConfirmada=$transcripcion->confirmada($documento);
+        $revisionAutomatica=$transcripcionConfirmada && DB::table('actividades_documentales')->where('documento_id',$documento->id)
+            ->where('accion','transcripcion_aprobada_automaticamente')->exists() && $documento->transcripcion_confirmada_por===null;
+        $huellaTranscripcion=$transcripcion->huella($documento);
+        $lecturaNube=$transcripcion->ultimaLectura($documento);
+        $datosPendientes=collect($textos)->where('datos_pendientes',true)->pluck('numero')->all();
+        $contactosPendientes=$documento->extracciones()->whereIn('numero_pagina',collect($textos)->where('origen','ocr')->pluck('numero'))
+            ->where('observaciones','like','%No se pudo confirmar ópticamente un correo%')->pluck('numero_pagina')->all();
         $reviewConfig = ['textos' => $textos,'conjunto' => $documento->tipo_archivo === 'zip', 'reviewUrl' => route('documentos.revision', $documento), 'origenes' => $origenes, 'originalUrl' => route($documento->tipo_archivo === 'zip' ? 'documentos.pdf' : 'documentos.original', $documento), 'tipo' => $documento->tipo_archivo === 'zip' ? 'pdf' : $documento->tipo_archivo, 'pagina' => $numero, 'uuid' => $documento->uuid, 'pdfjsUrl' => asset('vendor/pdfjs/build/pdf.mjs'), 'workerUrl' => asset('vendor/pdfjs/build/pdf.worker.mjs'), 'fontUrl' => asset('vendor/pdfjs/standard_fonts').'/', 'cmapUrl' => asset('vendor/pdfjs/cmaps').'/', 'wasmUrl' => asset('vendor/pdfjs/wasm').'/', 'variantes' => $pagina->variantes_ocr ?? [], 'baseline' => ['texto' => $referencia?->texto_referencia ?? '', 'observaciones' => $referencia?->observaciones ?? '']];
 
-        return response()->view('documentos.revision', compact('documento', 'pagina', 'numero', 'referencia', 'historial', 'reviewConfig', 'metricas', 'origen', 'textos'))
+        $reviewConfig['revisionTranscripcion']=$revisionObligatoria;
+        $reviewConfig['revisarTextoAlCambiar']=$documento->extracciones()->where('metodo_extraccion','!=','digital')->exists();
+        return response()->view('documentos.revision', compact('documento', 'pagina', 'numero', 'referencia', 'historial', 'reviewConfig', 'metricas', 'origen', 'textos','revisionObligatoria','transcripcionConfirmada','huellaTranscripcion','lecturaNube','revisionAutomatica','automatica','contactosPendientes','datosPendientes'))
             ->header('Cache-Control', 'private, no-store')->header('X-Content-Type-Options', 'nosniff');
     }
 
     public function original(DocumentoPrueba $documento)
     {
-        abort_unless($documento->estado_procesamiento === 'completado', 409, 'El documento aún no está disponible para revisión.');
-        $relative = 'originales/'.$documento->uuid.'.'.$documento->tipo_archivo;
-        abort_unless(Str::isUuid($documento->uuid) && in_array($documento->tipo_archivo, ['pdf', 'png', 'jpg', 'zip'], true) && $documento->ruta_privada === $relative, 404);
+        abort_unless(in_array($documento->estado_procesamiento,['completado','ilegible'],true), 409, 'El documento aún no está disponible para revisión.');
+        $relative = 'originales/'.($documento->fuente_uuid??$documento->uuid).'.'.$documento->tipo_archivo;
+        abort_unless(Str::isUuid($documento->fuente_uuid??$documento->uuid) && in_array($documento->tipo_archivo, ['pdf', 'png', 'jpg', 'zip'], true) && $documento->ruta_privada === $relative, 404);
         $disk = Storage::disk('documentos');
         $path = realpath($disk->path($relative));
         $root = realpath($disk->path(''));
@@ -54,6 +100,8 @@ class RevisionDocumentoController extends Controller
         abort_unless($documento->estado_procesamiento === 'completado', 409, 'La extracción todavía no está completada.');
         abort_if($documento->tipo_registro === 'invitacion', 409, 'Esta invitación se guardó sin transcripción.');
         $paginas = $documento->extracciones()->orderBy('numero_pagina')->get();
+        $actuales=collect(app(\App\Services\TranscripcionDocumento::class)->paginas($documento))->keyBy('numero');
+        foreach($paginas as $pagina)$pagina->texto_extraido=$actuales[$pagina->numero_pagina]['texto'];
 
         return response()->view('documentos.texto', compact('documento', 'paginas'))->header('Cache-Control', 'private, no-store');
     }
@@ -73,7 +121,7 @@ class RevisionDocumentoController extends Controller
         abort_unless(filesize($path) === (int) ($invitacion ? $documento->tamano_invitacion : $documento->tamano_pdf) && hash_equals(($invitacion ? $documento->hash_invitacion : $documento->hash_pdf) ?? '', hash_file('sha256', $path)), 409, 'El PDF no coincide con el resultado registrado.');
 
         return response()->file($path, ['Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store',
-            'Content-Disposition' => 'inline; filename="documento-'.$documento->uuid.'.pdf"',
+            'Content-Disposition' => 'inline; filename="'.$documento->codigo_archivo.'.pdf"',
             'X-Content-Type-Options' => 'nosniff', 'Content-Security-Policy' => "sandbox; default-src 'none'", 'X-Frame-Options' => 'SAMEORIGIN']);
     }
 
@@ -112,12 +160,18 @@ class RevisionDocumentoController extends Controller
             } else {
                 $saved = $current->evaluaciones()->create(['numero_pagina' => $data['numero_pagina'],
                     'texto_referencia' => $data['texto_referencia'], 'observaciones' => $notes, 'usuario_id' => $request->user()->id]);
+                DB::table('archivos_documentales')->where('documento_id',$current->id)->update(['texto_revision_pendiente'=>true,'updated_at'=>now()]);
+                if(!DB::table('archivos_documentales')->where('documento_id',$current->id)->exists()) {
+                    DB::afterCommit(fn()=>app(\App\Services\BusquedaSemantica::class)->encolar($current->id));
+                }
+                app(\App\Services\ArchivoDocumental::class)->registrar('transcripcion_corregida',$current->id,$request->user()->id,
+                    ['revision'=>$latest?->id],['revision'=>$saved->id,'pagina'=>$data['numero_pagina'],'metadatos_requieren_revision'=>true]);
             }
             if ($request->expectsJson()) {
-                return response()->json(['message' => 'Transcripción de referencia guardada.', 'revision' => $saved->id, 'guardado_en' => $saved->created_at->timezone(config('app.timezone'))->format('d/m/Y H:i'), 'autor' => $saved->usuario?->name ?? 'Operador no disponible'])->header('Cache-Control', 'no-store');
+                return response()->json(['message' => 'Texto corregido guardado.', 'revision' => $saved->id, 'guardado_en' => $saved->created_at->timezone(config('app.timezone'))->format('d/m/Y H:i'), 'autor' => $saved->usuario?->name ?? 'Operador no disponible'])->header('Cache-Control', 'no-store');
             }
 
-            return to_route('documentos.revision', ['documento' => $documento, 'pagina' => $data['numero_pagina']])->with('status', 'Transcripción de referencia guardada.');
+            return to_route('documentos.revision', ['documento' => $documento, 'pagina' => $data['numero_pagina']])->with('status', 'Texto corregido guardado.');
         });
     }
 
@@ -141,7 +195,7 @@ class RevisionDocumentoController extends Controller
             if (! is_int($count) || $count < 1) {
                 return [];
             }
-            $ranges[] = ['archivo' => $part['archivo'], 'nombre' => $part['nombre'], 'inicio' => $start, 'fin' => $start + $count - 1];
+            $ranges[] = ['archivo' => $part['archivo'], 'nombre' => $documento->codigo_visible, 'inicio' => $start, 'fin' => $start + $count - 1];
             $start += $count;
         }
 

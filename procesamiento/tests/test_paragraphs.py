@@ -1,4 +1,40 @@
 from app.paragraphs import reflow_paragraphs, format_ocr_letter
+
+
+def test_wrapped_numbered_request_and_acronym_reflow_but_next_request_stays_separate():
+    source='Solicitud:\n\n1. Se solicita presentar el proyecto con\nindicadores de sostenibilidad.\n\n2. El proyecto deberá tener firma\nelectrónica para compras mediante el sistema del\nSERCOP.\n\nAtentamente;\nIng. Persona\n'
+    result=reflow_paragraphs(source,body_only=True)
+    assert '1. Se solicita presentar el proyecto con indicadores de sostenibilidad.' in result
+    assert '\n\n2. El proyecto deberá tener firma electrónica' in result
+    assert 'sistema del SERCOP.' in result
+    assert result.endswith('Atentamente;\nIng. Persona\n')
+
+
+def test_lettered_legal_item_ends_before_following_paragraph():
+    source='De mi consideración:\n\nLas atribuciones son:\nb) La presentación de proyectos de\nacuerdos y resoluciones;\nEn virtud del pedido se informa.\n'
+    result=reflow_paragraphs(source)
+    assert 'b) La presentación de proyectos de acuerdos y resoluciones;\n\nEn virtud' in result
+
+
+def test_first_ordinal_optical_bar_in_prose_preserves_tables():
+    text='Asunto: Invitación al | Encuentro de Desarrollo de la Provincia.\n'
+    assert 'al I Encuentro' in format_ocr_letter(text)
+    table='| Campo | Valor de la invitación al | Encuentro |'
+    assert format_ocr_letter(table)==table
+
+
+def test_closed_uppercase_project_title_joins_inside_body_only():
+    source = 'De nuestra consideración:\n\nSe invita al proyecto:\n“PROYECTO DE\nRIEGO COMUNITARIO,\n\nLOCALIDAD”, con las instituciones\ninvolucradas.\n\nANTECEDENTES\nOtro párrafo.\n\nAtentamente,\nNombre\n'
+    result = reflow_paragraphs(source)
+    assert 'proyecto: “PROYECTO DE RIEGO COMUNITARIO, LOCALIDAD”, con las instituciones involucradas.' in result
+    assert '\n\nANTECEDENTES\nOtro párrafo.' in result
+    assert source.split() == result.split()
+    assert reflow_paragraphs(result) == result
+
+
+def test_unclosed_quote_does_not_absorb_following_paragraphs():
+    source = 'De nuestra consideración:\n\n“PROYECTO SIN CIERRE\n\nOtro párrafo independiente.\n\nAtentamente,\nFirma'
+    assert '“PROYECTO SIN CIERRE\n\nOtro párrafo' in reflow_paragraphs(source)
 from app.layout import render_lines
 
 
@@ -55,6 +91,15 @@ def test_lists_labels_tables_and_uppercase_headings_stay_separate():
 def test_no_letter_body_means_no_reflow():
     source='ASOCIACIÓN LOCAL\nCalle Nueva\nJuan Pérez\nPresidente\n'
     assert reflow_paragraphs(source)==source
+
+
+def test_plural_greeting_joins_wrapped_body_and_keeps_closing():
+    source = 'ASUNTO. - DELEGACIÓN\nA UNA ACTIVIDAD\n\nDe mis consideraciones:\n\nTexto que continúa\nen la siguiente línea.\n\nNota: Se adjunta información para\nrealizar la actividad.\n\nAtentamente,\nNombre\nPRESIDENTA DEL GAD\nRURAL DE LOCALIDAD\n'
+    result = format_ocr_letter(reflow_paragraphs(source))
+    assert 'ASUNTO: - DELEGACIÓN A UNA ACTIVIDAD' in result
+    assert 'Texto que continúa en la siguiente línea.' in result
+    assert 'Nota: Se adjunta información para realizar la actividad.' in result
+    assert 'Atentamente,\nNombre\nPRESIDENTA DEL GAD RURAL DE LOCALIDAD' in result
 
 
 def test_continuation_page_body_reflows_but_signers_stay_intact():

@@ -42,14 +42,17 @@ class EliminarDocumentoTest extends TestCase
         $doc = $this->documento();
         $doc->extracciones()->create(['numero_pagina' => 1, 'metodo_extraccion' => 'digital', 'texto_extraido' => 'Texto intacto', 'duracion_ms' => 1]);
         $doc->evaluaciones()->create(['numero_pagina' => 1, 'texto_referencia' => 'Referencia intacta']);
-        $this->actingAs(User::factory()->create())->delete('/documentos/'.$doc->uuid, ['confirmacion' => 1])->assertRedirect('/documentos');
-        $this->assertSoftDeleted('documentos_prueba', ['id' => $doc->id]);
+        $this->actingAs(User::factory()->create(['rol'=>'administrador']));
+        \Illuminate\Support\Facades\Bus::fake();
+        app(\App\Services\MetadatosDocumentales::class)->inicializar($doc,null);
+        $this->post(route('documentos.metadatos.guardar',$doc),['revision_id'=>null,'comision'=>'Vialidad','tipo_movimiento'=>'Recibido'])->assertRedirect();
+        $this->delete('/documentos/'.$doc->uuid, ['confirmacion' => 1])->assertRedirect('/documentos');
+        $this->assertNotSoftDeleted('documentos_prueba', ['id' => $doc->id]);
+        $this->assertNotNull($doc->fresh()->historial_oculto_at);
         $this->get('/documentos')->assertOk()->assertDontSee($doc->nombre_original);
-        foreach (['revision', 'original', 'pdf', 'texto'] as $action) {
-            $this->get('/documentos/'.$doc->uuid.'/'.$action)->assertNotFound();
-        }
-        $this->getJson('/documentos/estados?uuids[]='.$doc->uuid)->assertOk()->assertJsonCount(0, 'documentos');
-        $this->post('/documentos/'.$doc->uuid.'/reintentar')->assertNotFound();
+        $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk();
+        $this->get('/documentos/'.$doc->uuid.'/texto')->assertOk()->assertSee('Texto intacto');
+        $this->getJson('/documentos/estados?uuids[]='.$doc->uuid)->assertOk()->assertJsonCount(1, 'documentos');
         Storage::disk('documentos')->assertExists($doc->ruta_privada);
         $this->assertDatabaseHas('extracciones_documento', ['documento_id' => $doc->id, 'texto_extraido' => 'Texto intacto']);
         $this->assertDatabaseHas('evaluaciones_ocr', ['documento_id' => $doc->id, 'texto_referencia' => 'Referencia intacta']);
@@ -62,13 +65,15 @@ class EliminarDocumentoTest extends TestCase
         $this->assertNotNull(DocumentoPrueba::find($doc->id));
     }
 
-    public function test_tarea_pendiente_eliminada_no_contacta_procesador(): void
+    public function test_limpiar_historial_no_cancela_tarea_pendiente(): void
     {
         $doc = $this->documento('pendiente');
         Http::preventStrayRequests();
         Http::fake();
-        $this->actingAs(User::factory()->create())->delete('/documentos/'.$doc->uuid, ['confirmacion' => 1])->assertRedirect();
-        (new ProcesarDocumento($doc->id, $doc->solicitud_uuid))->handle(app(ProcesadorDocumental::class));
+        $this->actingAs(User::factory()->create())->deleteJson('/documentos/'.$doc->uuid, ['confirmacion' => 1])->assertConflict();
+        $this->assertNull($doc->fresh()->historial_oculto_at);
+        $this->assertSame($doc->solicitud_uuid,$doc->fresh()->solicitud_uuid);
+        $this->assertSame('pendiente',$doc->fresh()->estado_procesamiento);
         Http::assertNothingSent();
         $this->assertDatabaseCount('extracciones_documento', 0);
     }

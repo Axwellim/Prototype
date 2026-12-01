@@ -29,6 +29,13 @@ return [
     */
 
     'disks' => [
+        'perfiles' => [
+            'driver' => 'local',
+            'root' => storage_path('app/perfiles'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => true,
+        ],
         'documentos' => [
             'driver' => 'local',
             'root' => storage_path('app/documentos'),

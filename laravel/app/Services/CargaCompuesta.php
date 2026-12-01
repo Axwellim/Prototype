@@ -16,7 +16,8 @@ class CargaCompuesta
             $files = [$request->file('archivo')];
         }
         $invitation = $request->file('invitacion');
-        $all = array_merge($files, $invitation ? [$invitation] : []);
+        $invitationParts = $request->file('invitaciones', []);
+        $all = $invitationParts ?: array_merge($files, $invitation ? [$invitation] : []);
         $components = [];
         foreach ($all as $index => $file) {
             $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath());
@@ -24,7 +25,7 @@ class CargaCompuesta
             $name = preg_replace('/[\x00-\x1F\x7F]/u', '', str_replace('\\', '/', $file->getClientOriginalName()));
             $components[] = ['archivo' => sprintf('p%03d.%s', $index, $extension),
                 'nombre' => mb_substr(basename($name ?: 'archivo.'.$extension), 0, 255),
-                'tipo' => $index < count($files) ? 'documento' : 'invitacion',
+                'tipo' => ! $invitationParts && $index < count($files) ? 'documento' : 'invitacion',
                 'tamano' => $file->getSize(), 'hash' => hash_file('sha256', $file->getRealPath())];
         }
         $disk = Storage::disk('documentos');
@@ -48,8 +49,8 @@ class CargaCompuesta
                 if (! $opened) {
                     throw new RuntimeException('No se pudo preparar la composición.');
                 }
-                $manifest = ['documentos' => array_slice($components, 0, count($files)),
-                    'invitacion' => $invitation ? end($components) : null];
+                $manifest = $invitationParts ? ['documentos' => [], 'invitacion' => null, 'invitacion_partes' => $components]
+                    : ['documentos' => array_slice($components, 0, count($files)), 'invitacion' => $invitation ? end($components) : null];
                 if (! $zip->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE))) {
                     throw new RuntimeException('No se pudo preparar la composición.');
                 }
@@ -83,7 +84,7 @@ class CargaCompuesta
             }
         }
 
-        $principal = collect($components)->first(fn ($part) => $part['tipo'] === 'documento' && str_ends_with($part['archivo'], '.pdf'));
+        $principal = collect($components)->first(fn ($part) => ($invitationParts || $part['tipo'] === 'documento') && str_ends_with($part['archivo'], '.pdf'));
 
         return ['nombre_original' => $principal['nombre'] ?? $components[0]['nombre'], 'tipo_archivo' => $extension,
             'tamano_bytes' => $size, 'hash_sha256' => $hash, 'ruta_privada' => $path,

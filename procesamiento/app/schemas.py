@@ -2,16 +2,48 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class RegionalReading(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    modelo: Literal['precision', 'principal']
+    motor: Literal['tesseract']
+    idioma: Literal['spa']
+    psm: Literal[7]
+    texto: str = Field(max_length=10000)
+    confianzas: list[float] = Field(max_length=4096)
+    duracion_ms: int = Field(ge=0)
+    configuracion: dict[str, int]
+
+
+class RegionalComparison(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    region: str
+    caja: tuple[float, float, float, float]
+    coordenadas: Literal['pagina_preprocesada']
+    texto_previo: str = Field(max_length=10000)
+    lecturas: list[RegionalReading] = Field(min_length=2, max_length=2)
+    discrepancia: bool
+    decision: Literal['conservar_previa', 'coincidencia']
+
+    @model_validator(mode='after')
+    def valid_box(self):
+        x0, y0, x1, y1 = self.caja
+        if not (0 <= x0 <= x1 <= 1 and 0 <= y0 <= y1 <= 1):
+            raise ValueError('La región debe estar dentro de la página preparada.')
+        return self
+
+
 class OcrVariant(BaseModel):
     model_config = ConfigDict(extra='forbid')
     modo: Literal['original', 'preprocesado']
     texto: str
     duracion_ms: int = Field(ge=0)
     operaciones: list[str] = Field(default_factory=list)
+    rotacion_aplicada: Literal[0, 90, 180, 270] = 0
     texto_pagina_completa: str | None = None
     texto_lectura_inicial: str | None = None
     alcance: Literal['pagina_completa', 'contenido_principal'] = 'pagina_completa'
     exclusiones: list[str] = Field(default_factory=list)
+    lecturas_regionales: list[RegionalComparison] = Field(default_factory=list, max_length=32)
 
 
 class PageResult(BaseModel):

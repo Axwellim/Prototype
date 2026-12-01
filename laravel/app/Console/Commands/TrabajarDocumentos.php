@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use App\Services\ColasDocumentales;
 
 class TrabajarDocumentos extends Command
 {
@@ -20,7 +21,9 @@ class TrabajarDocumentos extends Command
         }
         $http = (int) config('documentos.http_timeout');
         $timeout = (int) config('documentos.job_timeout');
+        $timeout = max($timeout, (int) config('clasificacion.timeout') + 30);
         $retry = (int) config('queue.connections.documentos.retry_after');
+        $http = max($http, (int) config('clasificacion.timeout'));
         if ($http < 1 || $timeout <= $http + 15 || $retry <= $timeout + 60) {
             $this->error('Configura HTTP timeout + 15 < job timeout y job timeout + 60 < retry_after.');
 
@@ -32,8 +35,10 @@ class TrabajarDocumentos extends Command
             return self::FAILURE;
         }
         try {
-            $queue = (string) config('queue.connections.documentos.queue', 'ocr');
-            $this->info('Trabajador documental activo; cola PostgreSQL '.$queue.'. Ctrl+C para detener.');
+            $colas = app(ColasDocumentales::class);
+            $queue = implode(',', $colas->prioridades());
+            $colas->actualizarPendientes();
+            $this->info('Trabajador documental activo; prioridad PostgreSQL '.$queue.'. Ctrl+C para detener.');
 
             return $this->call('queue:work', ['connection' => 'documentos', '--queue' => $queue, '--sleep' => 2,
                 '--tries' => 50, '--timeout' => $timeout, '--memory' => 256,

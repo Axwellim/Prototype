@@ -154,7 +154,7 @@ def test_optional_filters_keep_source_pixels(settings):
 def test_osd_rotation_is_applied_only_with_sufficient_confidence(settings):
     settings.ocr_mode = 'original'
     image = text_image()
-    with patch('app.ocr.tesseract', side_effect=['Rotate: 90\nOrientation confidence: 12.0', 'texto OCR']) as engine:
+    with patch('app.ocr.tesseract', side_effect=['ilegible', 'Rotate: 90\nOrientation confidence: 12.0', 'texto OCR']) as engine:
         variants, notes = recognize(image, settings)
     assert variants[0].texto == 'texto OCR'
     assert any('Orientación corregida' in note for note in notes)
@@ -238,3 +238,24 @@ def test_windows_timeout_cleanup_kills_descendant_processes(tmp_path):
     finally:
         if process.poll() is None:
             stop_process_tree(process)
+
+
+def test_android_camera_resolution_is_accepted_without_modifying_original(tmp_path):
+    from app.ocr import load_image
+    source = tmp_path / 'camera.jpg'
+    Image.new('RGB', (4032, 3024), 'white').save(source, format='JPEG')
+    original = source.read_bytes()
+    settings = Settings(api_token=TOKEN, input_mime='image/jpeg')
+    with load_image(source, settings) as image:
+        assert image.size == (4032, 3024)
+    assert source.read_bytes() == original
+
+
+def test_pixel_limit_has_distinct_error_from_damaged_image(tmp_path):
+    from app.ocr import load_image
+    source = tmp_path / 'camera.jpg'
+    Image.new('RGB', (200, 200), 'white').save(source, format='JPEG')
+    settings = Settings(api_token=TOKEN, input_mime='image/jpeg', max_image_pixels=10000)
+    with pytest.raises(OcrError) as error:
+        load_image(source, settings)
+    assert error.value.code == 'pixeles_excedidos'

@@ -1,6 +1,6 @@
 import numpy as np
 from PIL import Image, ImageDraw
-from app.coverage import text_components,coverage,illumination_copy
+from app.coverage import text_components,coverage,illumination_copy,incomplete_regions
 
 
 def test_missing_lower_text_is_detected_without_a_reference():
@@ -32,3 +32,14 @@ def test_illumination_correction_preserves_source_and_reduces_background_variati
 def test_blank_page_does_not_trigger_recovery():
     image=Image.new('L',(600,800),255)
     assert coverage([],image.size,text_components(image))==1
+
+
+def test_good_global_coverage_does_not_hide_missing_lower_region():
+    upper = np.column_stack((np.linspace(.15, .85, 160), np.full(160, .4), np.ones(160)))
+    lower = np.column_stack((np.linspace(.15, .85, 40), np.full(40, .85), np.ones(40)))
+    components = np.concatenate((upper, lower))
+    lines = [{'words': [{'x': 75, 'y': 300, 'w': 450, 'h': 40}]}]
+    assert coverage(lines, (600, 800), components) >= .75
+    assert incomplete_regions(lines, (600, 800), components)
+    lines.append({'words': [{'x': 75, 'y': 660, 'w': 450, 'h': 40}]})
+    assert not incomplete_regions(lines, (600, 800), components)

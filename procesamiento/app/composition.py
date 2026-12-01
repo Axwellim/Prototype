@@ -60,29 +60,38 @@ def process_composition(source, directory, settings):
             manifest=json.loads(archive.read('manifest.json'))
             parts=manifest['documentos']
             invitation=manifest.get('invitacion')
-            if not isinstance(parts,list) or not 1<=len(parts)<=19 or not all(isinstance(p,dict) for p in parts):
+            # Invitación cargada sola en varias partes: se archiva sin OCR, como una invitación de un archivo.
+            invitation_parts=manifest.get('invitacion_partes')
+            if invitation_parts is not None:
+                if parts!=[] or invitation is not None or not isinstance(invitation_parts,list)                         or not 2<=len(invitation_parts)<=19 or not all(isinstance(p,dict) for p in invitation_parts):
+                    raise ValueError('Partes de invitación inválidas')
+            elif not isinstance(parts,list) or not 1<=len(parts)<=19 or not all(isinstance(p,dict) for p in parts):
                 raise ValueError('Componentes inválidos')
-            all_parts=parts+([invitation] if invitation is not None else [])
+            # Sin transcripción solo se admite una invitación en partes; con ella, solo documentos.
+            if (invitation_parts is None) != settings.transcribe:
+                raise ValueError('Tipo de composición no coincide con la solicitud')
+            all_parts=invitation_parts if invitation_parts is not None else parts+([invitation] if invitation is not None else [])
             if invitation is not None and not isinstance(invitation,dict):
                 raise ValueError('Invitación inválida')
             expected=['manifest.json']
-            pdfs=0
             for index,part in enumerate(all_parts):
                 name=part['archivo']
                 if not isinstance(name,str) or not re.fullmatch(r'p\d{3}\.(pdf|jpg|png)',name):
                     raise ValueError('Nombre interno inválido')
                 mime={'pdf':'application/pdf','jpg':'image/jpeg','png':'image/png'}[name.rsplit('.',1)[1]]
                 part['mime']=mime
+                if settings.digital_only and mime!='application/pdf':
+                    raise ValueError('El modo sin OCR solo admite componentes PDF')
                 expected.append(name)
-                if index<len(parts) and mime=='application/pdf':
-                    pdfs+=1
-            if pdfs>1 or len(expected)!=len(set(expected)) or set(expected)!=set(names):
-                raise ValueError('Solo se admite un PDF en el documento')
+            if len(expected)!=len(set(expected)) or set(expected)!=set(names):
+                raise ValueError('Los componentes no coinciden con el manifiesto')
             # Los nombres se validan; nunca se usa extractall ni rutas externas.
             for part in all_parts:
                 (directory/part['archivo']).write_bytes(archive.read(part['archivo']))
     except (ValueError,KeyError,TypeError,zipfile.BadZipFile,UnicodeError,RuntimeError):
         raise DocumentError('composicion_invalida','La composición de archivos no es válida.')
+    if invitation_parts is not None:
+        return archive_invitation_parts(invitation_parts,directory,settings,started)
     pages=[]
     component_pages=[]
     cumulative_chars=0
@@ -100,7 +109,7 @@ def process_composition(source, directory, settings):
             if cumulative_chars>settings.max_text_chars:
                 raise DocumentError('texto_excedido','La composición supera el límite de texto.')
             normalized=directory/f'parte-{index}.pdf'
-            normalize_pdf(path,normalized,local,result.numero_paginas)
+            normalize_pdf(path,normalized,local,result.numero_paginas,result.paginas)
             with pymupdf.open(normalized) as doc:
                 merged.insert_pdf(doc)
             for page in result.paginas:
@@ -119,3 +128,22 @@ def process_composition(source, directory, settings):
                             numero_paginas=len(pages),duracion_total_ms=round((perf_counter()-started)*1000),
                             paginas=pages,texto_completo='\f'.join(p.texto for p in pages),invitacion_paginas=invitation_pages,
                             componentes_paginas=component_pages)
+
+
+def archive_invitation_parts(parts, directory, settings, started):
+    pages=[]
+    with pymupdf.open() as merged:
+        for index,part in enumerate(parts):
+            local=settings.model_copy(update={'input_mime':part['mime']})
+            result=archive_invitation(directory/part['archivo'],directory/f'parte-{index}.pdf',local)
+            if len(pages)+result.numero_paginas>settings.max_pages:
+                raise DocumentError('paginas_excedidas','La invitación supera el máximo de páginas.')
+            with pymupdf.open(directory/f'parte-{index}.pdf') as doc:
+                merged.insert_pdf(doc)
+            for page in result.paginas:
+                pages.append(page.model_copy(update={'numero':len(pages)+1}))
+        merged.save(directory/'normalizado.pdf',deflate=True)
+    if (directory/'normalizado.pdf').stat().st_size>settings.max_pdf_bytes:
+        raise DocumentError('pdf_resultado_excedido','El PDF de la invitación supera el límite.',413)
+    return ProcessingResult(estado='completado',numero_paginas=len(pages),duracion_total_ms=round((perf_counter()-started)*1000),
+                            paginas=pages,texto_completo='\f'.join(p.texto for p in pages))

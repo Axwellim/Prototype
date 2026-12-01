@@ -74,6 +74,6 @@ class CalidadDocumentoController extends Controller
             $latest->save();
         });
 
-        return to_route('documentos.revision', ['documento' => $documento, 'pagina' => $pagina->numero_pagina])->with('status', 'CER y WER calculados con la referencia guardada.');
+        return to_route('documentos.revision', ['documento' => $documento, 'pagina' => $pagina->numero_pagina])->with('status', 'Comparación de texto completada. Consulta las diferencias encontradas.');
     }
 }

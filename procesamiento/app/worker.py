@@ -20,7 +20,7 @@ def main():
         else:
             extracted = extract_document(source, settings)
         if settings.generate_pdf and settings.transcribe and settings.input_mime != 'application/zip':
-            normalize_pdf(source, target.parent / 'normalizado.pdf', settings, extracted.numero_paginas)
+            normalize_pdf(source, target.parent / 'normalizado.pdf', settings, extracted.numero_paginas, extracted.paginas)
         result = {'ok': True, 'resultado': extracted.model_dump()}
     except DocumentError as error:
         result = {'ok': False, 'codigo': error.code, 'mensaje': error.message, 'status': error.status}

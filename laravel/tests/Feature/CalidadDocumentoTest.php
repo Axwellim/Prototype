@@ -78,7 +78,7 @@ class CalidadDocumentoTest extends TestCase
         }
         Http::fake(['*/evaluar' => Http::response($result)]);
         $this->actingAs($user)->post('/documentos/'.$doc->uuid.'/calidad', $data)->assertRedirect();
-        $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk()->assertSee('OCR con preprocesamiento')->assertSee('0.00 %');
+        $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk()->assertSee('Imagen mejorada')->assertSee('0.00 %');
         $page->texto_extraido = 'Extracción modificada';
         $page->save();
         $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk()->assertDontSee('id="quality-results"', false);

@@ -41,7 +41,7 @@ def stop_process_tree(process):
     process.wait(timeout=10)
 
 
-def run_worker(directory: Path, settings: Settings) -> ProcessingResult:
+def run_worker(directory: Path, settings: Settings):
     result_path = directory / 'resultado.json'
     config_path = directory / 'config.json'
     config_path.write_text(settings.model_dump_json(), encoding='utf-8')
@@ -89,15 +89,16 @@ def create_app(settings: Settings) -> FastAPI:
         return {'estado': 'disponible', 'fase': 'extraccion_digital_y_ocr', 'ocr_habilitado': settings.ocr_enabled}
 
     @app.post('/procesar', response_model=ProcessingResult)
-    async def process(request: Request, modo: Literal['automatico', 'original', 'preprocesado', 'comparar'] | None = Query(default=None), normalizar: bool = False, transcribir: bool = True):
+    async def process(request: Request, modo: Literal['automatico', 'original', 'preprocesado', 'comparar'] | None = Query(default=None), normalizar: bool = False, transcribir: bool = True, ocr: bool = True):
         mime = request.headers.get('content-type', '').split(';')[0].strip().lower()
         if mime not in ('application/pdf', 'image/jpeg', 'image/png', 'application/zip'):
             raise HTTPException(415, detail='Envía bytes PDF, JPG o PNG con su Content-Type correspondiente.')
         if (mime == 'application/zip' or not transcribir) and not normalizar:
             raise HTTPException(422, detail='La composición y las invitaciones requieren generar PDF.')
-        if mime == 'application/zip' and not transcribir:
-            raise HTTPException(422, detail='La invitación independiente debe ser un único PDF o imagen.')
-        request_settings = settings.model_copy(update={'input_mime': mime, 'ocr_mode': modo or settings.ocr_mode, 'generate_pdf': normalizar, 'transcribe': transcribir})
+        if not ocr and mime not in ('application/pdf', 'application/zip'):
+            raise HTTPException(422, detail='El modo sin OCR solo admite PDF.')
+        request_settings = settings.model_copy(update={'input_mime': mime, 'ocr_mode': modo or settings.ocr_mode, 'generate_pdf': normalizar, 'transcribe': transcribir,
+                                                       'ocr_enabled': settings.ocr_enabled and ocr, 'digital_only': not ocr})
         if not busy.acquire(blocking=False):
             raise HTTPException(503, detail='El procesador está ocupado. Reintenta más tarde.', headers={'Retry-After': '5'})
         started = perf_counter()

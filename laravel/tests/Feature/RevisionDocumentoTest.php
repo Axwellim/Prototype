@@ -21,7 +21,7 @@ class RevisionDocumentoTest extends TestCase
 
     private function operador(): User
     {
-        return User::create(['name' => 'Revisor de prueba', 'email' => Str::uuid().'@example.test', 'password' => 'clave-larga-de-prueba']);
+        return User::factory()->create(['rol'=>'administrador', 'name' => 'Revisor de prueba', 'email' => Str::uuid().'@example.test', 'password' => 'clave-larga-de-prueba']);
     }
 
     private function documento(string $type = 'pdf', string $text = 'Texto automático'): DocumentoPrueba
@@ -79,7 +79,7 @@ class RevisionDocumentoTest extends TestCase
     {
         $doc = $this->documento('pdf', '</textarea><script>alert(1)</script>');
         $response = $this->actingAs($this->operador())->get('/documentos/'.$doc->uuid.'/revision?pagina=2')->assertOk();
-        $response->assertSee('La referencia editable corresponde a la página 2.')->assertSee('id="reference-text"', false)->assertSee('readonly', false);
+        $response->assertSee('En Texto corregido puedes editar la página 2.')->assertSee('id="reference-text"', false)->assertSee('readonly', false);
         $response->assertDontSee('</textarea><script>alert(1)</script>', false)->assertSee('&lt;script&gt;', false);
         $this->get('/documentos/'.$doc->uuid.'/revision?pagina=3')->assertNotFound();
         $this->get('/documentos/'.$doc->uuid.'/revision?pagina=abc')->assertNotFound();
@@ -169,7 +169,7 @@ class RevisionDocumentoTest extends TestCase
         $doc = $this->documento();
         $doc->update(['estado_procesamiento' => 'pendiente']);
         $this->actingAs($this->operador());
-        $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk()->assertSee('cuando termine la extracción');
+        $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk()->assertSee('cuando el documento esté listo');
         $this->get('/documentos/'.$doc->uuid.'/original')->assertStatus(409);
         $this->get('/documentos/'.$doc->uuid.'/texto')->assertStatus(409);
         $this->postJson('/documentos/'.$doc->uuid.'/referencia', $this->datos())->assertStatus(409);
@@ -189,7 +189,7 @@ class RevisionDocumentoTest extends TestCase
         $doc->evaluaciones()->create(['numero_pagina' => null, 'texto_referencia' => 'Referencia de documento']);
         $this->actingAs($this->operador())->postJson('/documentos/'.$doc->uuid.'/referencia', $this->datos())->assertOk();
         $this->assertDatabaseCount('evaluaciones_ocr', 2);
-        $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk()->assertSee('Historial de referencias')->assertSee('Referencia humana');
+        $this->get('/documentos/'.$doc->uuid.'/revision')->assertOk()->assertSee('Historial de correcciones')->assertSee('Referencia humana');
         $this->assertDatabaseHas('evaluaciones_ocr', ['documento_id' => $doc->id, 'numero_pagina' => null, 'texto_referencia' => 'Referencia de documento']);
     }
 
@@ -202,12 +202,12 @@ class RevisionDocumentoTest extends TestCase
             'exclusiones' => ['Pie de contacto separado']]];
         $page->save();
         $this->actingAs($this->operador())->get('/documentos/'.$doc->uuid.'/revision')->assertOk()
-            ->assertSee('contenido principal del oficio')->assertSee('OCR de página completa')
+            ->assertSee('Comprueba el número del oficio')->assertSee('Ver lectura de página completa')
             ->assertSee('Pie de contacto separado')->assertSee('&lt;script&gt;', false)
-            ->assertSee('La referencia debe abarcar las mismas zonas');
+            ->assertSee('Ambos textos deben contener las mismas partes');
     }
 
-    public function test_pagina_recuperada_muestra_su_lectura_inicial_sin_indicar_recorte(): void
+    public function test_pagina_recuperada_conserva_lectura_inicial_sin_mostrar_diagnostico(): void
     {
         $doc = $this->documento();
         $page = $doc->extracciones()->firstOrFail();
@@ -215,8 +215,10 @@ class RevisionDocumentoTest extends TestCase
             'alcance' => 'pagina_completa', 'texto_lectura_inicial' => 'Lectura incompleta <script>sin ejecutar</script>', 'exclusiones' => []]];
         $page->save();
         $this->actingAs($this->operador())->get('/documentos/'.$doc->uuid.'/revision')->assertOk()
-            ->assertSee('Lectura inicial antes de recuperar zonas sin transcribir')->assertSee('&lt;script&gt;', false)
+            ->assertDontSee('Lectura inicial antes de recuperar zonas sin transcribir')->assertSee('Texto leído del documento')
             ->assertDontSee('Se muestra el contenido principal del oficio.');
+        $this->assertSame('Lectura incompleta <script>sin ejecutar</script>', $page->fresh()->variantes_ocr[0]['texto_lectura_inicial']);
+
     }
 
     public function test_formulario_sin_javascript_guarda_y_redirige_a_la_pagina(): void
@@ -227,5 +229,36 @@ class RevisionDocumentoTest extends TestCase
         $this->actingAs($this->operador())->post('/documentos/'.$doc->uuid.'/referencia', $data)
             ->assertRedirect('/documentos/'.$doc->uuid.'/revision?pagina=2')->assertSessionHas('status');
         $this->assertDatabaseHas('evaluaciones_ocr', ['documento_id' => $doc->id, 'numero_pagina' => 2]);
+    }
+
+    public function test_lecturas_regionales_se_validan_persisten_y_muestran_sin_ejecutar_html(): void
+    {
+        $reading = ['modelo' => 'precision', 'motor' => 'tesseract', 'idioma' => 'spa', 'psm' => 7,
+            'texto' => '<script>lectura alternativa</script>', 'confianzas' => [91.5],
+            'duracion_ms' => 12, 'configuracion' => ['psm' => 7, 'dpi' => 250]];
+        $alternative = array_merge($reading, ['modelo' => 'principal', 'texto' => 'Ana Pérex']);
+        $region = ['region' => 'firma-1-name', 'caja' => [0.1, 0.7, 0.4, 0.9],
+            'coordenadas' => 'pagina_preprocesada', 'texto_previo' => 'Ana Pérex',
+            'lecturas' => [$reading, $alternative], 'discrepancia' => true, 'decision' => 'conservar_previa'];
+        $variant = ['modo' => 'original', 'texto' => 'Ana Pérex', 'duracion_ms' => 24,
+            'operaciones' => [], 'lecturas_regionales' => [$region]];
+        $payload = ['estado' => 'completado', 'numero_paginas' => 1, 'duracion_total_ms' => 24,
+            'texto_completo' => 'Ana Pérex', 'paginas' => [['numero' => 1, 'metodo' => 'ocr',
+                'texto' => 'Ana Pérex', 'duracion_ms' => 24, 'observaciones' => [], 'variantes_ocr' => [$variant]]]];
+        $result = app(\App\Services\ProcesadorDocumental::class)->validar($payload);
+        $doc = $this->documento();
+        $page = $doc->extracciones()->where('numero_pagina', 1)->firstOrFail();
+        $page->update(['metodo_extraccion' => 'ocr', 'texto_extraido' => 'Ana Pérex',
+            'variantes_ocr' => $result['paginas'][0]['variantes_ocr']]);
+        $this->assertSame([$region], $page->fresh()->variantes_ocr[0]['lecturas_regionales']);
+        $this->actingAs($this->operador())->get('/documentos/'.$doc->uuid.'/revision')
+            ->assertOk()->assertSee('Revisar nombres y firmas')->assertSee('Las lecturas son diferentes; revisa el original')
+            ->assertSee('firma-1-name')->assertSee('<script>lectura alternativa</script>')
+            ->assertDontSee('<script>lectura alternativa</script>', false);
+        $this->assertSame('Ana Pérex', $page->fresh()->texto_extraido);
+        $this->assertDatabaseCount('evaluaciones_ocr', 0);
+        $payload['paginas'][0]['variantes_ocr'][0]['lecturas_regionales'][0]['caja'][0] = -0.1;
+        $this->expectException(\App\Exceptions\ProcesamientoFallido::class);
+        app(\App\Services\ProcesadorDocumental::class)->validar($payload);
     }
 }

@@ -2,7 +2,9 @@
 
 Versión **1.1.0**: [alcance y notas de la versión](docs/VERSION-1.1.md). [Versión anterior: 1.0.0](docs/VERSION-1.0.md).
 
-Nueva carga: [documentos compuestos e invitaciones sin transcripción](docs/CARGA-COMPUESTA.md).
+Mejoras vigentes: separación de documentos independientes dentro de una carga, transcripción de invitaciones con Gemini, vistas previas de PDF e imágenes y permisos por comisión para administradores y usuarios de consulta. La cuenta principal Operador Imantag mantiene acceso completo como superusuario.
+
+Nueva carga: [documentos compuestos e invitaciones](docs/DOCUMENTOS-COMPUESTOS.md).
 
 Oficios de varias páginas: [continuaciones sin membrete ni pie decorativo](docs/OFICIOS-MULTIPAGINA.md).
 
@@ -29,6 +31,8 @@ Actualización validada con el primer oficio real: [OCR por regiones, saltos de 
 **Los siete bloques y la digitalización automática están implementados.** Prototipo local con Laravel, PostgreSQL, FastAPI, PyMuPDF y Tesseract en español. Las cargas PDF/JPG/PNG eligen el tratamiento automáticamente y generan un PDF privado con su transcripción por página. Permite revisar el original y guardar referencias humanas independientes con evaluación CER/WER mediante jiwer. Consulta la [ampliación de OCR automático y PDF](docs/DIGITALIZACION-AUTOMATICA.md).
 
 Consulta la [guía vigente de instalación y ejecución](docs/EJECUCION.md) y el [bloque 7: métricas y pruebas](docs/BLOQUE-7.md). Se han contrastado nueve documentos reales usados para ajustar las heurísticas; falta validación independiente con documentos nuevos.
+
+Evaluación OCR: [protocolo, referencias humanas y herramienta de conjuntos](docs/PROTOCOLO-EVALUACION-OCR.md). Preparados para documentos nuevos; la evaluación institucional independiente todavía está pendiente.
 
 Desde la raíz, ejecutar cada comando en una terminal distinta:
 

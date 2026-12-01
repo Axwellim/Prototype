@@ -11,7 +11,7 @@ use Throwable;
 
 class ProcesadorDocumental
 {
-    public function procesar(DocumentoPrueba $documento): array
+    public function procesar(DocumentoPrueba $documento, ?int $httpTimeout = null): array
     {
         $url = (string) config('documentos.processor_url');
         $parts = parse_url($url);
@@ -24,8 +24,8 @@ class ProcesadorDocumental
         if (strlen($token) < 32) {
             throw new ProcesamientoFallido('Falta configurar la clave local del procesador.');
         }
-        $relative = 'originales/'.$documento->uuid.'.'.$documento->tipo_archivo;
-        if ($documento->ruta_privada !== $relative || ! in_array($documento->tipo_archivo, ['pdf', 'jpg', 'png', 'zip'], true)) {
+        $relative = 'originales/'.($documento->fuente_uuid??$documento->uuid).'.'.$documento->tipo_archivo;
+        if (!\Illuminate\Support\Str::isUuid($documento->fuente_uuid??$documento->uuid) || $documento->ruta_privada !== $relative || ! in_array($documento->tipo_archivo, ['pdf', 'jpg', 'png', 'zip'], true)) {
             throw new ProcesamientoFallido('La ubicación privada del documento no es válida.');
         }
         $disk = Storage::disk('documentos');
@@ -40,12 +40,12 @@ class ProcesadorDocumental
         $stream = fopen($path, 'rb');
         try {
             $response = Http::withHeaders(['X-Processor-Token' => $token, 'Accept' => 'application/zip'])
-                ->connectTimeout(5)->timeout(config('documentos.http_timeout'))
+                ->connectTimeout(5)->timeout($httpTimeout ?? config('documentos.http_timeout'))
                 ->withOptions(['proxy' => '', 'allow_redirects' => false, 'progress' => function ($total, $downloaded) {
                     if ($downloaded > config('documentos.max_response_bytes')) {
                         throw new ProcesamientoFallido('La respuesta del procesador supera el límite permitido.');
                     }
-                }])->withBody($stream, $mime)->post(rtrim($url, '/').'/procesar?modo='.rawurlencode($documento->modo_ocr).'&normalizar=true'.($documento->tipo_registro === 'invitacion' ? '&transcribir=false' : ''));
+                }])->withBody($stream, $mime)->post(rtrim($url, '/').'/procesar?modo='.rawurlencode($documento->modo_ocr).'&normalizar=true&ocr='.(($documento->ocr_habilitado??true)?'true':'false').($documento->tipo_registro === 'invitacion' ? '&transcribir=false' : ''));
         } catch (ProcesamientoFallido $error) {
             throw $error;
         } catch (Throwable) {
@@ -79,6 +79,7 @@ class ProcesadorDocumental
         }
 
         $package = app(PaqueteDigitalizado::class)->leer($response->body());
+        if(($package['resultado']['estado']??null)==='requiere_ocr')throw new ProcesamientoFallido('El PDF contiene páginas sin texto digital suficiente. Activa el OCR y reintenta, o carga un PDF cuyo texto se pueda seleccionar.');
         $result = $this->validar($package['resultado']);
         $result['_pdf'] = $package['pdf'];
         $result['_invitacion'] = $package['invitacion'] ?? null;
@@ -92,6 +93,19 @@ class ProcesadorDocumental
             throw new ProcesamientoFallido('El resultado no coincide con los componentes solicitados.');
         }
 
+        foreach($result['paginas'] as &$page){
+            $clean=app(LimpiezaLogotipo::class)->limpiar($page['texto']);
+            if($clean!==$page['texto']){
+                if(!empty($page['variantes_ocr'])){
+                    $page['variantes_ocr'][0]['texto_lectura_inicial']??=$page['texto'];
+                    $page['variantes_ocr'][0]['texto']=$clean;
+                }
+                $page['texto']=$clean;
+                $page['observaciones'][]='Se retiró ruido gráfico aislado de cabecera o pie; la lectura anterior se conserva en las variantes OCR.';
+            }
+        }
+        unset($page);
+        $result['texto_completo']=implode("\f",array_column($result['paginas'],'texto'));
         return $result;
     }
 
@@ -115,12 +129,35 @@ class ProcesadorDocumental
             'paginas.*.variantes_ocr.*.texto' => 'present|string',
             'paginas.*.variantes_ocr.*.duracion_ms' => 'required|integer|min:0',
             'paginas.*.variantes_ocr.*.operaciones' => 'present|array',
+            'paginas.*.variantes_ocr.*.rotacion_aplicada' => 'sometimes|integer|in:0,90,180,270',
             'paginas.*.variantes_ocr.*.operaciones.*' => 'string',
             'paginas.*.variantes_ocr.*.texto_pagina_completa' => 'nullable|string',
             'paginas.*.variantes_ocr.*.texto_lectura_inicial' => 'nullable|string',
             'paginas.*.variantes_ocr.*.alcance' => 'sometimes|in:pagina_completa,contenido_principal',
             'paginas.*.variantes_ocr.*.exclusiones' => 'sometimes|array|max:5',
             'paginas.*.variantes_ocr.*.exclusiones.*' => 'string',
+            'paginas.*.variantes_ocr.*.lecturas_regionales' => 'sometimes|array|list|max:32',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*' => 'required|array:region,caja,coordenadas,texto_previo,lecturas,discrepancia,decision',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.region' => 'required|string|max:100',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.caja' => 'required|array|list|size:4',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.caja.*' => 'required|numeric|between:0,1',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.coordenadas' => 'required|in:pagina_preprocesada',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.texto_previo' => 'present|string|max:10000',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.discrepancia' => 'required|boolean',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.decision' => 'required|in:conservar_previa,coincidencia',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas' => 'required|array|list|size:2',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*' => 'required|array:modelo,motor,idioma,psm,texto,confianzas,duracion_ms,configuracion',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.modelo' => 'required|in:precision,principal',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.motor' => 'required|in:tesseract',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.idioma' => 'required|in:spa',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.psm' => 'required|integer|in:7',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.texto' => 'present|string|max:10000',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.confianzas' => 'present|array|list|max:4096',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.confianzas.*' => 'numeric|between:-1,100',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.duracion_ms' => 'required|integer|min:0',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.configuracion' => 'required|array:psm,dpi',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.configuracion.psm' => 'required|integer|in:7',
+            'paginas.*.variantes_ocr.*.lecturas_regionales.*.lecturas.*.configuracion.dpi' => 'required|integer|between:100,400',
         ]);
         if ($validator->fails() || count($data['paginas'] ?? []) !== ($data['numero_paginas'] ?? null)) {
             throw new ProcesamientoFallido('La respuesta del procesador tiene una estructura inválida.');

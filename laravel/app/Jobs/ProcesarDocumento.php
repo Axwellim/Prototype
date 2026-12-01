@@ -23,12 +23,15 @@ class ProcesarDocumento implements ShouldQueue
     public int $maxExceptions = 1;
 
     public int $timeout;
+    public ?int $httpTimeout = null;
 
     public bool $failOnTimeout = true;
 
     public function __construct(public int $documentoId, public string $solicitudUuid)
     {
-        $this->timeout = (int) config('documentos.job_timeout');
+        $limites = app(\App\Services\LimitesOcr::class)->valores();
+        $this->timeout = $limites['job_timeout'];
+        $this->httpTimeout = $limites['http_timeout'];
         $this->onConnection('documentos')->onQueue((string) config('queue.connections.documentos.queue', 'ocr'))->beforeCommit();
     }
 
@@ -70,7 +73,7 @@ class ProcesarDocumento implements ShouldQueue
             if (! $changed) {
                 return;
             }
-            $result = $processor->procesar($documento->fresh());
+            $result = $processor->procesar($documento->fresh(), $this->httpTimeout ?? min((int) config('documentos.http_timeout'), max(1, $this->timeout - 16)));
             if (! isset($result['_pdf']) || ! is_string($result['_pdf'])) {
                 throw new ProcesamientoFallido('Falta el PDF del documento digitalizado.');
             }
@@ -116,9 +119,37 @@ class ProcesarDocumento implements ShouldQueue
                     'tamano_invitacion' => $invitationPath ? strlen($result['_invitacion']) : null,
                     'paginas_invitacion' => $result['invitacion_paginas'] ?? null,
                     'ruta_pdf' => $pdfPath, 'hash_pdf' => hash('sha256', $result['_pdf']), 'tamano_pdf' => strlen($result['_pdf']),
-                    'politica_digitalizacion' => $current->tipo_registro === 'invitacion' ? 'sin-transcripcion-v1' : ($current->modo_ocr === 'automatico' ? 'automatico-cierre-v4' : 'manual-v1'),
+                    'politica_digitalizacion' => $current->tipo_registro === 'invitacion' ? 'sin-transcripcion-v1' : (!($current->ocr_habilitado??true) ? 'extraccion-digital-v1' : ($current->modo_ocr === 'automatico' ? 'automatico-cierre-v4' : 'manual-v1')),
                     'duracion_total_ms' => $result['duracion_total_ms'], 'metodos_extraccion' => implode(' + ', array_unique(array_column($result['paginas'], 'metodo'))),
                     'procesamiento_fin' => now(), 'error_procesamiento' => null]);
+
+                // Las lecturas de Gemini anteriores se hicieron sobre el texto previo: al publicar
+                // una lectura nueva quedan sustituidas, para no mostrar el texto antiguo y para
+                // que la revisión automática evalúe la lectura nueva (igual que al renovar la captura).
+                DB::table('lecturas_nube')->where('documento_id', $current->id)->where('estado', '!=', 'sustituido')
+                    ->update(['estado' => 'sustituido', 'updated_at' => now()]);
+                // Sin indicación del usuario se detecta el tipo de cada página. Un documento que es
+                // solo invitación pasa al flujo de invitaciones; una mezcla se separa automáticamente
+                // en instancias vinculadas. Una instancia ya separada conserva su tipo.
+                $paginasTexto = collect($result['paginas'])->where('metodo', '!=', 'sin_transcripcion')
+                    ->mapWithKeys(fn ($pagina) => [$pagina['numero'] => $pagina['texto']])->all();
+                $composicion = app(\App\Services\ComposicionDocumental::class);
+                $deteccion = app(\App\Services\DeteccionInvitacion::class);
+                $forzado = $composicion->tipoForzado($current);
+                $analisis = $current->tipo_registro === 'documento' && ! $forzado && ! $current->invitacion_nombre
+                    ? $composicion->actualizar($current, $paginasTexto) : [];
+                $soloInvitacion = ! ($analisis['mixto'] ?? false) && ($analisis['segmentos'][0]['tipo'] ?? null) === 'invitacion';
+                if($composicion->encolarSeparacion($current)) {
+                    return true;
+                } elseif ($current->tipo_registro === 'invitacion'
+                    || ($forzado === 'invitacion' && $deteccion->convertir($current, $current->composicion['movimiento'] ?? null, 'separacion'))
+                    || ($soloInvitacion && $deteccion->convertir($current, null, 'ocr'))
+                    || (! $forzado && ! ($analisis['mixto'] ?? false) && $deteccion->convertirSiCorresponde($current, implode("\n", $paginasTexto)))) {
+                    app(\App\Services\AnalisisInvitacionGemini::class)->encolar($current);
+                } elseif (!app(\App\Services\RevisionAutomaticaTranscripcion::class)->procesar($current)) {
+                    app(\App\Services\ColaClasificacion::class)->encolar($current);
+                }
+                DB::afterCommit(fn()=>app(\App\Services\BusquedaSemantica::class)->encolar($current->id));
 
                 return true;
             });

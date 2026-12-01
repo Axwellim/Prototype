@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Settings(BaseModel):
     api_token: str = Field(min_length=32, max_length=256)
     ocr_enabled: bool = True
+    digital_only: bool = False
     tesseract_cmd: str = 'tesseract'
     tessdata_dir: str = ''
     refinement_tessdata_dir: str = ''
@@ -21,7 +22,7 @@ class Settings(BaseModel):
     input_mime: Literal['application/pdf', 'image/jpeg', 'image/png', 'application/zip'] = 'application/pdf'
     ocr_timeout_seconds: int = Field(default=40, ge=1, le=120)
     render_dpi: int = Field(default=250, ge=100, le=400)
-    max_image_pixels: int = Field(default=12000000, ge=10000, le=25000000)
+    max_image_pixels: int = Field(default=25000000, ge=10000, le=25000000)
     correct_orientation: bool = True
     osd_min_confidence: float = Field(default=5.0, ge=0)
     preprocess_grayscale: bool = True

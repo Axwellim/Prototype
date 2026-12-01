@@ -59,6 +59,29 @@ def test_digital_spanish_preserves_numbers_dates_and_names(client):
     ProcessingResult.model_validate(data)
 
 
+def test_modo_sin_ocr_extrae_texto_breve_y_no_llama_al_motor_optico(settings, tmp_path):
+    path = tmp_path / 'digital.pdf'
+    path.write_bytes(make_pdf(['Oficio 22-2026. Texto breve.']))
+    config = settings.model_copy(update={'ocr_enabled': True, 'digital_only': True})
+    with patch('app.extraction.recognize', side_effect=AssertionError('No debe ejecutar OCR')), \
+            patch('app.extraction.has_clear_background_with_visible_text', side_effect=AssertionError('No debe analizar imágenes')):
+        result = extract_pdf(path, config)
+    assert result.estado == 'completado'
+    assert result.paginas[0].metodo == 'digital'
+    assert '22-2026' in result.paginas[0].texto
+
+
+def test_api_ocr_desactivado_no_admite_imagenes_y_detecta_pdf_sin_texto(client):
+    response = client.post('/procesar?ocr=false', content=b'foto', headers={'Content-Type': 'image/jpeg'})
+    assert response.status_code == 422
+    result = client.post('/procesar?ocr=false', content=make_pdf(['Texto digital breve']), headers={'Content-Type': 'application/pdf'})
+    assert result.status_code == 200
+    assert result.json()['paginas'][0]['metodo'] == 'digital'
+    empty = client.post('/procesar?ocr=false', content=make_pdf([None]), headers={'Content-Type': 'application/pdf'})
+    assert empty.status_code == 200
+    assert empty.json()['estado'] == 'requiere_ocr'
+
+
 def test_multiple_pages_keep_separation(client):
     data = post(client, make_pdf([TEXT, TEXT.replace('001-2026', '002-2026')])).json()
     assert data['numero_paginas'] == 2

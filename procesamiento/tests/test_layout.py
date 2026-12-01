@@ -1,6 +1,16 @@
 import pytest
 from PIL import Image, ImageDraw
 from app.layout import tsv_lines, render_lines, letter_bounds, body_copy, merge_fragments
+from app.layout import identification_copy
+
+
+def test_date_start_left_of_office_is_not_clipped_and_lateral_logo_stays_out():
+    rows = [line('OFICIO', 580, 200, 100), line('GADPRI-123-2026', 700, 200),
+            line('Ciudad, 01 de septiembre del 2026', 480, 240, 370),
+            line('Membrete', 100, 240)]
+    _, box = identification_copy(Image.new('L', (1000, 1600), 'white'), rows)
+    assert 100 < box[0] < 480
+    assert box[2] >= 850
 
 HEADER = 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
 
@@ -34,6 +44,12 @@ def test_known_letter_preserves_number_date_and_body_and_excludes_contact_footer
     assert bounds[1] < 240
     assert 1170 < bounds[3] < 1500
     assert letter_bounds([line('Contrato sin membrete',50,100),line('Cláusula',50,1500)],(900,1600)) is None
+
+
+def test_truncated_parish_label_before_office_still_identifies_letterhead():
+    rows = sample_lines()
+    rows[0] = line('GAD Parr Imantag', 100, 120)
+    assert letter_bounds(rows, (900, 1600)) is not None
 
 
 def test_colored_stamp_exclusion_uses_only_copy_and_preserves_unknown_layout():

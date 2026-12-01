@@ -74,7 +74,6 @@ def pdf_invitation_bytes(source):
 
 
 @pytest.mark.parametrize('parts,compression',[
-    ([('p000.pdf',pdf()),('p001.pdf',pdf())],zipfile.ZIP_STORED),
     ([('../escape.pdf',pdf())],zipfile.ZIP_STORED),
     ([('p000.pdf',pdf())],zipfile.ZIP_DEFLATED),
 ])
@@ -83,6 +82,22 @@ def test_invalid_compositions_are_rejected_before_processing(tmp_path,parts,comp
     with patch('app.composition.extract_document',side_effect=AssertionError('No procesar')):
         with pytest.raises(DocumentError,match='composición'):
             process_composition(source,tmp_path,Settings(api_token='x'*40))
+
+
+def test_multiple_pdfs_keep_each_file_and_internal_page_order(tmp_path):
+    with pymupdf.open() as first:
+        for label in ['PRIMERA_A', 'PRIMERA_B']:
+            with pymupdf.open(stream=pdf(label), filetype='pdf') as part:
+                first.insert_pdf(part)
+        content = first.tobytes()
+    source = bundle(tmp_path, [('p000.pdf', content), ('p001.pdf', pdf('SEGUNDA')), ('p002.pdf', pdf('TERCERA'))])
+    result = process_composition(source, tmp_path, Settings(api_token='x'*40, ocr_enabled=False, digital_only=True))
+    assert result.numero_paginas == 4
+    assert result.componentes_paginas == [2, 1, 1]
+    assert [label in page.texto for label, page in zip(['PRIMERA_A','PRIMERA_B','SEGUNDA','TERCERA'], result.paginas)] == [True]*4
+    with pymupdf.open(tmp_path/'normalizado.pdf') as merged:
+        assert len(merged) == 4
+        assert all(label in page.get_text() for label, page in zip(['PRIMERA_A','PRIMERA_B','SEGUNDA','TERCERA'], merged))
 
 
 def test_http_invitation_only_and_composition_packages(tmp_path):
@@ -103,3 +118,37 @@ def test_http_invitation_only_and_composition_packages(tmp_path):
             data=json.loads(archive.read('resultado.json'))
             assert data['invitacion_paginas']==1 and 'INVITACION' not in data['texto_completo']
             assert archive.read('invitacion.pdf')==original
+
+
+def invitation_bundle(tmp_path, parts):
+    target=tmp_path/'invitacion.zip'
+    with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr('manifest.json',json.dumps({'documentos':[],'invitacion':None,'invitacion_partes':[{'archivo':n} for n,_ in parts]}))
+        for name,content in parts:
+            archive.writestr(name,content)
+    return target
+
+
+def test_invitation_in_parts_is_merged_without_transcription(tmp_path):
+    image=io.BytesIO(); Image.new('RGB',(200,300),'blue').save(image,format='PNG')
+    source=invitation_bundle(tmp_path,[('p000.pdf',pdf('INVITACION')),('p001.png',image.getvalue())])
+    settings=Settings(api_token='x'*40,transcribe=False,generate_pdf=True)
+    with patch('app.composition.extract_document',side_effect=AssertionError('No transcribir')):
+        result=process_composition(source,tmp_path,settings)
+    assert result.numero_paginas==2 and [p.numero for p in result.paginas]==[1,2]
+    assert all(p.metodo=='sin_transcripcion' for p in result.paginas) and result.texto_completo=='\f'
+    with pymupdf.open(tmp_path/'normalizado.pdf') as doc:
+        assert doc.page_count==2
+
+
+def test_invitation_parts_accept_multiple_pdfs_and_require_no_transcription(tmp_path):
+    source=invitation_bundle(tmp_path,[('p000.pdf',pdf('A')),('p001.pdf',pdf('B'))])
+    result=process_composition(source,tmp_path,Settings(api_token='x'*40,transcribe=False))
+    assert result.numero_paginas == 2
+    image=io.BytesIO(); Image.new('RGB',(50,50)).save(image,format='PNG')
+    source=invitation_bundle(tmp_path,[('p000.pdf',pdf('A')),('p001.png',image.getvalue())])
+    with pytest.raises(DocumentError):
+        process_composition(source,tmp_path,Settings(api_token='x'*40))
+    documents=bundle(tmp_path,[('p000.pdf',pdf())])
+    with pytest.raises(DocumentError):
+        process_composition(documents,tmp_path,Settings(api_token='x'*40,transcribe=False))

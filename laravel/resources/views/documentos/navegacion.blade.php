@@ -3,11 +3,11 @@
     $enTexto = request()->routeIs('documentos.texto');
     $esInvitacion = isset($documento) && $documento->tipo_registro === 'invitacion';
 @endphp
-<nav id="review-start" aria-label="Ruta de navegación" class="route-navigation mb-3">
+<nav id="review-start" aria-label="Ruta de navegación" class="route-navigation mb-3 d-flex align-items-center justify-content-between gap-3 flex-wrap">
     <ol class="list-unstyled d-flex flex-wrap align-items-center gap-2 mb-0">
         <li>
-            @if ($enListado)<span class="route-current" aria-current="page">Documentos</span>
-            @else<a class="route-link" href="{{ route('documentos.index') }}">Documentos</a>@endif
+            @if ($enListado)<span class="route-current" aria-current="page">Registrar documento</span>
+            @else<a class="route-link" href="{{ route('documentos.index') }}">Registrar documento</a>@endif
         </li>
         @if (! $enListado && isset($documento))
             <li aria-hidden="true" class="route-separator">›</li>

@@ -1,0 +1,4 @@
+<section class="mb-4" aria-labelledby="estado-sistema-title">
+<div class="section-heading"><h2 id="estado-sistema-title">{{ auth()->user()->accesoLimitado()?'Estado de tus comisiones':'Estado general del sistema' }}</h2><span class="text-secondary small">{{ auth()->user()->accesoLimitado()?'Documentos permitidos':'Totales globales' }}</span></div>
+<div class="d-flex flex-wrap gap-3"><div class="card border-0 px-3 py-2"><span class="small">Pendientes de archivo · {{ auth()->user()->accesoLimitado()?'tus comisiones':'total global' }}</span><strong class="fs-4 fw-semibold">{{ $pendientes }}</strong></div><div class="card border-0 px-3 py-2"><span class="small">Papelera · {{ auth()->user()->accesoLimitado()?'tus comisiones':'total global' }}</span><strong class="fs-4 fw-semibold">{{ $papelera }}</strong></div></div>
+</section>

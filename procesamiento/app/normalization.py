@@ -9,12 +9,22 @@ from .extraction import DocumentError
 from .ocr import load_image, white_background
 
 
-def normalize_pdf(source: Path, target: Path, settings, expected_pages: int):
+def normalize_pdf(source: Path, target: Path, settings, expected_pages: int, pages=None):
+    rotations = [page.variantes_ocr[0].rotacion_aplicada if page.variantes_ocr else 0 for page in (pages or [])]
     if settings.input_mime == 'application/pdf':
-        # El PDF ya validado se conserva byte a byte, sin rasterizar ni perder capas.
-        shutil.copyfile(source, target)
+        if any(rotations):
+            # Solo cambia la rotación visual de cada hoja; conserva imágenes y capas.
+            with pymupdf.open(source) as document:
+                for page, rotation in zip(document, rotations):
+                    if rotation:
+                        page.set_rotation((page.rotation + rotation) % 360)
+                document.save(target, deflate=True)
+        else:
+            shutil.copyfile(source, target)
     else:
         image = white_background(load_image(source, settings))
+        if rotations and rotations[0]:
+            image = image.rotate(-rotations[0], expand=True, fillcolor='white')
         stream = io.BytesIO()
         image.save(stream, format='PNG')
         with pymupdf.open() as document:

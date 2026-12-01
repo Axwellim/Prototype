@@ -1,0 +1,17 @@
+# Análisis integral de documentos extensos — v53
+
+El documento 107 agotó el presupuesto antes de iniciar la etapa temporal: extracción 104440 ms, decisión 284651 ms y resumen 143355 ms, total 532456 ms frente al límite global de 540 segundos. El error no procedía de OCR ni de una caída de Ollama: la secuencia de consultas volvía a procesar el contenido y dejaba menos de diez segundos para comprobar fechas y horarios.
+
+Para documentos con más de 4000 caracteres o marcadores de varias páginas, el clasificador consulta directamente una vez al modelo principal de decisión. La consulta recibe la fuente completa, el esquema habitual y las reglas de clasificación; verifica actores, comisión, fecha documental, número y resumen, incorporando las fechas, el intervalo horario y los plazos de respuesta de la actividad en esa misma consulta. Evita extraer primero con el modelo pequeño y volver a leer el texto para decisión, resumen y cronología. La ruta específica de convenios conserva su prioridad y el análisis de solo movimiento mantiene su alcance anterior.
+
+Se conservan los tipos de registro Oficio y Recibido/Enviado establecidos por el usuario. Los destinatarios colectivos deben describirse como tales y CONAGOPARE no se identifica con el GAD Imantag. El resultado pasa la validación de esquema antes de publicarse; respuestas truncadas o inválidas quedan archivadas como error. La instrucción temporal no garantiza por sí sola la exactitud semántica de cada dato y debe contrastarse con referencias humanas cuando estén disponibles.
+
+No se incrementa el límite global, no se omite la fuente ni se publican metadatos parciales. Las respuestas y tiempos se conservan por ejecución. El fallo previo está en `.tools/fallo-temporal-v51.json`.
+
+Validación automatizada: 123 pruebas, 849 aserciones. Incluye una sola consulta para varias páginas, presencia del pasaje de horario en la solicitud, selección por longitud, conservación de la respuesta y rechazo de resultados incompletos. Trabajador reiniciado y documento 107 reencolado con v52 para validación real.
+
+La primera prueba real v52 completó la consulta en 443846 ms sin timeout y recuperó fecha, intervalo horario y plazo de confirmación, pero produjo comisión null y movimiento Enviado. No se considera una validación semántica satisfactoria. V53 usa instrucciones integrales más breves sin duplicar el esquema en el texto, conserva instituciones presentadas en varias líneas y elimina la restricción al primer destinatario cuando hay varios bloques Presente. Un emisor externo identificado literalmente restringe el movimiento a Recibido en el esquema enviado y validado; no se sustituye la respuesta con metadatos humanos.
+
+Validación v53: 124 pruebas, 854 aserciones. Incluye institución emisora multilineal, circular con destinatarios colectivos y restricción de movimiento por evidencia externa. Trabajador reiniciado y documento 107 reencolado con v53.
+
+Reintento real v53: completado sin error en 315486 ms con una sola consulta. Conserva emisión 2024-05-01, número 249-24-PC-P-CONAGOPARE, actividad 2024-05-10 de 09:00 a 13:00 y plazo 2024-05-07; movimiento Recibido y tipo Oficio. Recupera el emisor completo y los destinatarios colectivos. El timeout está resuelto para este documento. La comisión generada fue Político Institucional, aunque la finalidad productiva apunta a Económico-Productiva; la exactitud semántica de esa selección sigue siendo una limitación y no se sustituyó manualmente. Completar la ejecución no equivale a certificar todos los metadatos.

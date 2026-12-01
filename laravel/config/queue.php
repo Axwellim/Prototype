@@ -32,7 +32,7 @@ return [
     'connections' => [
         'documentos' => [
             'driver' => 'database', 'connection' => null, 'table' => 'jobs', 'queue' => env('DOCUMENTOS_QUEUE', 'ocr'),
-            'retry_after' => (int) env('DOCUMENTOS_RETRY_AFTER', 370), 'after_commit' => false,
+            'retry_after' => (int) env('DOCUMENTOS_RETRY_AFTER', 720), 'after_commit' => false,
         ],
 
         'sync' => [
@@ -90,7 +90,7 @@ return [
             'connections' => [
                 'documentos' => [
                     'driver' => 'database', 'connection' => null, 'table' => 'jobs', 'queue' => 'ocr',
-                    'retry_after' => (int) env('DOCUMENTOS_RETRY_AFTER', 370), 'after_commit' => false,
+                    'retry_after' => (int) env('DOCUMENTOS_RETRY_AFTER', 600), 'after_commit' => false,
                 ],
                 'database',
                 'deferred',

@@ -19,7 +19,7 @@ def repair_digital_text(page, text, settings, recognize, parent=None):
     if '\u019f' not in text:
         return normalized, notes
     warning = 'La capa digital contiene Ɵ sin correspondencia óptica suficiente; requiere revisión contra el PDF.'
-    if not settings.ocr_enabled:
+    if not settings.ocr_enabled or settings.digital_only:
         return normalized, notes + [warning]
     fonts = {span['font'] for block in page.get_text('dict')['blocks'] if 'lines' in block
              for line in block['lines'] for span in line['spans'] if '\u019f' in span['text']}

@@ -1,0 +1,11 @@
+# Emisión interna y destino presupuestario — v57
+
+El oficio 109 identifica literalmente al GAD Parroquial Rural de Imantag como emisor y está dirigido a un vocal de su comisión sociocultural. V56 conservaba Recibido como opción incluso cuando el emisor literal era el GAD: solo restringía la rama de emisores externos. El modelo eligió Recibido pese a la emisión institucional explícita.
+
+La solicitud integral ahora restringe el movimiento a Enviado cuando la presentación literal identifica al GAD de Imantag, y a Recibido cuando identifica a un emisor externo. Se valida ese esquema antes de publicar. La instrucción explicita que las comunicaciones del GAD hacia sus vocales, comisiones y funcionarios también son Enviado. No se aplica la regla a convenios bilaterales sin envío unilateral ni se deduce el emisor del membrete o del destinatario.
+
+El resumen distingue categorías generales de antecedentes del destino específico del rubro. En este documento los antecedentes mencionan proyectos deportivos, culturales y otros, pero el párrafo que informa los 2700 dólares delimita su destino a fortalecer el deporte. Se pide conservar ese alcance, el ejercicio presupuestario, indicadores de sostenibilidad, aprobación, firma electrónica, SERCOP y entrega digital/física, atribuyendo la comunicación al firmante legible y no al autor de la solicitud previa.
+
+No se copiaron valores de la referencia ni se editaron campos manualmente. El documento se reencoló normalmente, sin repetir OCR. Suite: 126 pruebas, 864 aserciones. La prueba nueva comprueba el envío interno y rechaza una respuesta Recibido incompatible con el emisor literal; se mantiene la cobertura de emisores externos.
+
+Reanálisis real v57: completado sin error en 320770 ms. Movimiento Enviado; comisión Sociocultura; fecha 2024-04-02 y número GADPRI-126-2024. El resumen delimita los 2700 dólares al deporte y conserva ejercicio, indicadores, aprobación, firma electrónica, SERCOP y presentación digital/física. Persisten diferencias respecto a la referencia: no menciona a la presidenta por nombre en el resumen y el asunto todavía conserva la expresión deportivo-cultural. Esas dos mejoras semánticas no están resueltas por la restricción de movimiento ni deben darse por corregidas.

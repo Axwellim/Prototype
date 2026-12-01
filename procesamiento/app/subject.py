@@ -1,6 +1,7 @@
 """Relectura local del asunto impreso, sin vocabulario de documentos particulares."""
 import re
 from pathlib import Path
+from .coverage import illumination_copy
 
 from rapidfuzz.distance import Levenshtein
 
@@ -13,6 +14,7 @@ def refine_subject(image, lines, directory, settings, engine):
         previous = selected[-1]
         if ('y' not in line or 'y' not in previous or
                 line['y']-previous['y']-previous['h'] > max(line['h'],previous['h'])*1.5 or
+                re.match(r'^(?:Ing(?:enier[oa])?|Econ|Lic|Dr[a]?|Sr[a]?|Señor[a]?|Abg|Arq)\.?\s', line['text'], re.I) or
                 re.match(r'^De (?:mi|nuestra) consideraci', line['text'], re.I)):
             break
         selected.append(line)
@@ -20,13 +22,16 @@ def refine_subject(image, lines, directory, settings, engine):
     text = old
     # Una letra aislada dentro de un asunto en mayúsculas indica posible fragmentación.
     suspicious = re.search(r'\b[A-ZÁÉÍÓÚÜÑ]{2,}\s+[a-z][A-ZÁÉÍÓÚÜÑ]{1,}\b', old)
-    if suspicious:
+    uncertain = any(word.get('conf',100)<65 and len(word['text'])>=3 for line in selected for word in line.get('words',[]))
+    if suspicious or uncertain:
         left=min(line['x'] for line in selected)
         top=min(line['y'] for line in selected)
         right=max(line['x']+line['w'] for line in selected)
         bottom=max(line['y']+line['h'] for line in selected)
         path=Path(directory)/'asunto.png'
         crop=image.crop((max(0,left-12),max(0,top-12),min(image.width,right+12),min(image.height,bottom+12)))
+        if uncertain:
+            crop=illumination_copy(crop)
         crop.save(path)
         precise=settings
         if settings.refinement_tessdata_dir and (Path(settings.refinement_tessdata_dir)/'spa.traineddata').is_file():
@@ -45,4 +50,4 @@ def refine_subject(image, lines, directory, settings, engine):
 
 
 def normalize_office_number(text):
-    return re.sub(r'(\bOFICIO(?:\s+CIRCULAR)?\s+N)[”"*?º](?=\s+[A-Z]{2,}-\d)',r'\1°',text,flags=re.I)
+    return re.sub(r'(\bOFICIO(?:\s+CIRCULAR)?\s+N[.]?)[”"*?º]+(?=[:\s]+[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)',r'\1°',text,flags=re.I)
